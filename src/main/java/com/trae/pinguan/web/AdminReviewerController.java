@@ -2,6 +2,7 @@ package com.trae.pinguan.web;
 
 import com.trae.pinguan.domain.entity.ReviewerInstitutionChange;
 import com.trae.pinguan.domain.entity.UserAccount;
+import com.trae.pinguan.domain.enums.ReviewStage;
 import com.trae.pinguan.service.JwtService;
 import com.trae.pinguan.service.ReviewerService;
 import com.trae.pinguan.web.dto.ApiResponse;
@@ -62,9 +63,10 @@ public class AdminReviewerController {
                                                     @RequestParam(required = false) String reviewerGroupCode,
                                                     @RequestParam(required = false) String interviewGroupCode,
                                                     @RequestParam(required = false) String expertBackground,
-                                                    @RequestParam(required = false) String name) {
+                                                    @RequestParam(required = false) String name,
+                                                    @RequestParam(required = false) Boolean enabled) {
         requireCommitteeOrOps();
-        return ApiResponse.ok(reviewerService.list(competitionId, institutionId, reviewerGroupCode, interviewGroupCode, expertBackground, name));
+        return ApiResponse.ok(reviewerService.list(competitionId, institutionId, reviewerGroupCode, interviewGroupCode, expertBackground, name, enabled));
     }
 
     @GetMapping("/list")
@@ -74,9 +76,10 @@ public class AdminReviewerController {
                                                           @RequestParam(required = false) String reviewerGroupCode,
                                                           @RequestParam(required = false) String interviewGroupCode,
                                                           @RequestParam(required = false) String expertBackground,
-                                                          @RequestParam(required = false) String name) {
+                                                          @RequestParam(required = false) String name,
+                                                          @RequestParam(required = false) Boolean enabled) {
         requireCommitteeOrOps();
-        return ApiResponse.ok(reviewerService.list(competitionId, institutionId, reviewerGroupCode, interviewGroupCode, expertBackground, name));
+        return ApiResponse.ok(reviewerService.list(competitionId, institutionId, reviewerGroupCode, interviewGroupCode, expertBackground, name, enabled));
     }
 
     @GetMapping("/{id}")
@@ -158,18 +161,33 @@ public class AdminReviewerController {
 
     @GetMapping("/export")
     @Operation(summary = "批量导出评审专家信息为 Excel",
-               description = "传 competitionId 时额外导出「分配场次」列")
+               description = "stage=BOOK/INTERVIEW 时按赛事导出该阶段已分配专家；不传 stage 则导出全部专家。"
+                       + "按阶段导出必须传 competitionId。")
     public void export(@RequestParam(required = false) Long competitionId,
+                       @RequestParam(required = false) String stage,
                        HttpServletResponse response) throws IOException {
         requireCommitteeOrOps();
-        List<ReviewerExportRow> rows = reviewerService.buildExportRows(competitionId);
+        ReviewStage parsedStage = parseExportStage(stage);
+        if (parsedStage != null && competitionId == null) {
+            throw new IllegalArgumentException("按书审/面谈导出请先选择赛事");
+        }
+        List<ReviewerExportRow> rows = reviewerService.buildExportRows(competitionId, parsedStage);
+        boolean byStage = parsedStage != null;
+        if (byStage && rows.isEmpty()) {
+            String label = parsedStage == ReviewStage.BOOK ? "书审" : "面谈";
+            throw new IllegalArgumentException("该赛事暂无已分配的" + label + "专家");
+        }
+
         String date = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"));
-        String filename = URLEncoder.encode("评审专家_" + date + ".xlsx", StandardCharsets.UTF_8.name());
+        String filePrefix = byStage
+                ? (parsedStage == ReviewStage.BOOK ? "书审专家" : "面谈专家")
+                : "评审专家";
+        String filename = URLEncoder.encode(filePrefix + "_" + date + ".xlsx", StandardCharsets.UTF_8.name());
         response.setContentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
         response.setHeader("Content-Disposition", "attachment; filename*=UTF-8''" + filename);
 
         try (Workbook wb = new XSSFWorkbook()) {
-            Sheet sheet = wb.createSheet("评审专家");
+            Sheet sheet = wb.createSheet(filePrefix);
 
             CellStyle headerStyle = wb.createCellStyle();
             headerStyle.setFillForegroundColor(IndexedColors.CORNFLOWER_BLUE.getIndex());
@@ -179,19 +197,33 @@ public class AdminReviewerController {
             headerFont.setColor(IndexedColors.WHITE.getIndex());
             headerStyle.setFont(headerFont);
 
-            String[] headers = {
-                "ID", "姓名", "手机号", "职称", "机构",
-                "专家背景",
-                "性别", "科室", "职务",
-                "身份证号", "身份证正面", "身份证背面",
-                "开户银行", "银行卡号",
-                "专业背景", "专业背景(其他)",
-                "熟悉工具", "熟悉工具(其他)",
-                "擅长主题", "擅长主题(其他)",
-                "品管经验",
-                "已提交", "草稿中", "待评审", "已规避",
-                "分配决赛场次"
-            };
+            String[] headers = byStage
+                    ? new String[] {
+                        "赛事", "评审阶段", "分组",
+                        "ID", "姓名", "手机号", "职称", "机构",
+                        "专家背景",
+                        "性别", "科室", "职务",
+                        "身份证号", "身份证正面", "身份证背面",
+                        "开户银行", "银行卡号",
+                        "专业背景", "专业背景(其他)",
+                        "熟悉工具", "熟悉工具(其他)",
+                        "擅长主题", "擅长主题(其他)",
+                        "品管经验",
+                        "已提交", "草稿中", "待评审", "已规避"
+                    }
+                    : new String[] {
+                        "ID", "姓名", "手机号", "职称", "机构",
+                        "专家背景",
+                        "性别", "科室", "职务",
+                        "身份证号", "身份证正面", "身份证背面",
+                        "开户银行", "银行卡号",
+                        "专业背景", "专业背景(其他)",
+                        "熟悉工具", "熟悉工具(其他)",
+                        "擅长主题", "擅长主题(其他)",
+                        "品管经验",
+                        "已提交", "草稿中", "待评审", "已规避",
+                        "分配决赛场次"
+                    };
             Row header = sheet.createRow(0);
             for (int i = 0; i < headers.length; i++) {
                 Cell c = header.createCell(i);
@@ -203,6 +235,11 @@ public class AdminReviewerController {
             for (ReviewerExportRow r : rows) {
                 Row row = sheet.createRow(rowIdx++);
                 int col = 0;
+                if (byStage) {
+                    row.createCell(col++).setCellValue(s(r.getCompetitionName()));
+                    row.createCell(col++).setCellValue(s(r.getStageLabel()));
+                    row.createCell(col++).setCellValue(s(r.getGroupCode()));
+                }
                 row.createCell(col++).setCellValue(r.getUserId() != null ? r.getUserId() : 0L);
                 row.createCell(col++).setCellValue(s(r.getName()));
                 row.createCell(col++).setCellValue(s(r.getPhone()));
@@ -228,10 +265,27 @@ public class AdminReviewerController {
                 row.createCell(col++).setCellValue(r.getTaskDraft()  != null ? r.getTaskDraft()  : 0L);
                 row.createCell(col++).setCellValue(r.getTaskPending()!= null ? r.getTaskPending(): 0L);
                 row.createCell(col++).setCellValue(r.getTaskRecused()!= null ? r.getTaskRecused(): 0L);
-                row.createCell(col).setCellValue(s(r.getFinalSessionCodes()));
+                if (!byStage) {
+                    row.createCell(col).setCellValue(s(r.getFinalSessionCodes()));
+                }
             }
             for (int i = 0; i < headers.length; i++) sheet.autoSizeColumn(i);
             wb.write(response.getOutputStream());
+        }
+    }
+
+    private static ReviewStage parseExportStage(String stage) {
+        if (stage == null || stage.trim().isEmpty()) {
+            return null;
+        }
+        try {
+            ReviewStage parsed = ReviewStage.valueOf(stage.trim().toUpperCase());
+            if (parsed != ReviewStage.BOOK && parsed != ReviewStage.INTERVIEW) {
+                throw new IllegalArgumentException("stage 仅支持 BOOK 或 INTERVIEW");
+            }
+            return parsed;
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("stage 仅支持 BOOK 或 INTERVIEW");
         }
     }
 

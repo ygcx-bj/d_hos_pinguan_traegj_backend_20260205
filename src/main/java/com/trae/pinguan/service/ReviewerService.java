@@ -1,6 +1,7 @@
 package com.trae.pinguan.service;
 
 import com.trae.pinguan.config.MinioProperties;
+import com.trae.pinguan.domain.entity.Competition;
 import com.trae.pinguan.domain.entity.Institution;
 import com.trae.pinguan.domain.entity.ReviewTask;
 import com.trae.pinguan.domain.entity.ReviewerInstitutionChange;
@@ -9,6 +10,7 @@ import com.trae.pinguan.domain.entity.UserAccount;
 import com.trae.pinguan.domain.enums.ReviewStage;
 import com.trae.pinguan.domain.enums.ReviewStatus;
 import com.trae.pinguan.domain.enums.RoleType;
+import com.trae.pinguan.repository.CompetitionRepository;
 import com.trae.pinguan.repository.InstitutionRepository;
 import com.trae.pinguan.repository.ReviewTaskRepository;
 import com.trae.pinguan.repository.ReviewerInstitutionChangeRepository;
@@ -24,6 +26,7 @@ import java.io.InputStream;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -42,6 +45,7 @@ public class ReviewerService {
     private final ReviewerProfileRepository reviewerProfileRepository;
     private final ReviewerInstitutionChangeRepository reviewerInstitutionChangeRepository;
     private final ReviewTaskRepository reviewTaskRepository;
+    private final CompetitionRepository competitionRepository;
     private final FileStorageService fileStorageService;
     private final MinioProperties minioProperties;
 
@@ -50,7 +54,7 @@ public class ReviewerService {
                                        String reviewerGroupCode,
                                        String interviewGroupCode,
                                        String expertBackground) {
-        return list(null, institutionId, reviewerGroupCode, interviewGroupCode, expertBackground, null);
+        return list(null, institutionId, reviewerGroupCode, interviewGroupCode, expertBackground, null, null);
     }
 
     public List<ReviewerListItem> list(Long competitionId,
@@ -58,7 +62,7 @@ public class ReviewerService {
                                        String reviewerGroupCode,
                                        String interviewGroupCode,
                                        String expertBackground) {
-        return list(competitionId, institutionId, reviewerGroupCode, interviewGroupCode, expertBackground, null);
+        return list(competitionId, institutionId, reviewerGroupCode, interviewGroupCode, expertBackground, null, null);
     }
 
     public List<ReviewerListItem> list(Long competitionId,
@@ -67,6 +71,16 @@ public class ReviewerService {
                                        String interviewGroupCode,
                                        String expertBackground,
                                        String name) {
+        return list(competitionId, institutionId, reviewerGroupCode, interviewGroupCode, expertBackground, name, null);
+    }
+
+    public List<ReviewerListItem> list(Long competitionId,
+                                       Long institutionId,
+                                       String reviewerGroupCode,
+                                       String interviewGroupCode,
+                                       String expertBackground,
+                                       String name,
+                                       Boolean enabled) {
         // 预加载评委决赛任务（仅当传入 competitionId 时查询）
         Map<Long, List<String>> finalSessionsByReviewer = new HashMap<>();
         if (competitionId != null) {
@@ -89,7 +103,7 @@ public class ReviewerService {
         // 优化：使用JOIN FETCH一次性加载所有关联数据，避免N+1问题
         List<UserAccount> reviewers = userAccountRepository.findByRoleWithInstitution(RoleType.REVIEWER);
         return reviewers.stream()
-                .filter(user -> Boolean.TRUE.equals(user.getEnabled()))
+                .filter(user -> enabled == null || enabled.equals(user.getEnabled()))
                 .filter(user -> institutionId == null || (user.getInstitution() != null
                         && institutionId.equals(user.getInstitution().getId())))
                 .filter(user -> reviewerGroupCode == null || reviewerGroupCode.equals(user.getReviewerGroupCode()))
@@ -107,6 +121,7 @@ public class ReviewerService {
                         user.getReviewerGroupCode(),
                         user.getInterviewGroupCode(),
                         user.getExpertBackground(),
+                        user.getEnabled(),
                         finalSessionsByReviewer.getOrDefault(user.getId(), new ArrayList<>())
                 ))
                 .collect(Collectors.toList());
@@ -400,10 +415,21 @@ public class ReviewerService {
      */
     @Transactional(readOnly = true)
     public List<ReviewerExportRow> buildExportRows() {
-        return buildExportRows(null);
+        return buildExportRows(null, null);
     }
 
     public List<ReviewerExportRow> buildExportRows(Long competitionId) {
+        return buildExportRows(competitionId, null);
+    }
+
+    /**
+     * @param stage BOOK / INTERVIEW 时只导出该赛事该阶段已分配任务的专家，任务统计也按该范围汇总
+     */
+    public List<ReviewerExportRow> buildExportRows(Long competitionId, ReviewStage stage) {
+        if (stage == ReviewStage.BOOK || stage == ReviewStage.INTERVIEW) {
+            return buildStageExportRows(competitionId, stage);
+        }
+
         List<UserAccount> reviewers = userAccountRepository.findByRoleWithInstitution(RoleType.REVIEWER);
         Map<Long, ReviewerProfile> profileMap = reviewerProfileRepository.findAll().stream()
                 .collect(Collectors.toMap(ReviewerProfile::getUserId, p -> p, (a, b) -> a));
@@ -436,45 +462,104 @@ public class ReviewerService {
 
         List<ReviewerExportRow> result = new ArrayList<>();
         for (UserAccount u : reviewers) {
-            ReviewerProfile p = profileMap.get(u.getId());
-            Map<ReviewStatus, Long> stats = statsMap.getOrDefault(u.getId(), new HashMap<>());
-            result.add(ReviewerExportRow.builder()
-                    .userId(u.getId())
-                    .name(u.getName())
-                    .phone(u.getPhone())
-                    .title(u.getTitle())
-                    .institutionName(u.getInstitution() == null ? null : u.getInstitution().getName())
-                    .expertBackground(u.getExpertBackground())
-                    .gender(p == null ? null : p.getGender())
-                    .department(p == null ? null : p.getDepartment())
-                    .position(p == null ? null : p.getPosition())
-                    .idNumber(p == null ? null : p.getIdNumber())
-                    .idCardFront(p == null ? null : (p.getIdCardFrontUrl() != null ? "已上传" : "未上传"))
-                    .idCardBack(p == null ? null : (p.getIdCardBackUrl() != null ? "已上传" : "未上传"))
-                    .bankName(p == null ? null : p.getBankName())
-                    .bankCardNo(p == null ? null : p.getBankCardNo())
-                    .backgroundsJson(p == null ? null : p.getBackgroundsJson())
-                    .backgroundsOther(p == null ? null : p.getBackgroundsOther())
-                    .toolsJson(p == null ? null : p.getToolsJson())
-                    .toolsOther(p == null ? null : p.getToolsOther())
-                    .topicsJson(p == null ? null : p.getTopicsJson())
-                    .topicsOther(p == null ? null : p.getTopicsOther())
-                    .experienceJson(p == null ? null : p.getExperienceJson())
-                    .taskScored(stats.getOrDefault(ReviewStatus.SCORED, 0L))
-                    .taskDraft(stats.getOrDefault(ReviewStatus.DRAFT, 0L))
-                    .taskPending(stats.getOrDefault(ReviewStatus.PENDING, 0L))
-                    .taskRecused(stats.getOrDefault(ReviewStatus.RECUSED, 0L))
-                    .finalSessionCodes(finalSessionsTextByReviewer.get(u.getId()))
-                    .build());
+            result.add(toExportRow(u, profileMap.get(u.getId()),
+                    statsMap.getOrDefault(u.getId(), new HashMap<>()),
+                    finalSessionsTextByReviewer.get(u.getId()),
+                    null, null, null));
         }
+        sortExportRows(result);
+        return result;
+    }
+
+    private List<ReviewerExportRow> buildStageExportRows(Long competitionId, ReviewStage stage) {
+        if (competitionId == null) {
+            throw new IllegalArgumentException("按书审/面谈导出必须指定赛事");
+        }
+        Competition competition = competitionRepository.findById(competitionId)
+                .orElseThrow(() -> new IllegalArgumentException("赛事不存在"));
+        String stageLabel = stage == ReviewStage.BOOK ? "书面评审" : "面谈评审";
+
+        List<ReviewTask> tasks = reviewTaskRepository
+                .findWithDetailsByStageAndCompetitionId(stage, competitionId);
+        Map<Long, UserAccount> assigned = new LinkedHashMap<>();
+        Map<Long, Map<ReviewStatus, Long>> statsMap = new HashMap<>();
+        for (ReviewTask t : tasks) {
+            if (t.getReviewer() == null) continue;
+            UserAccount rv = t.getReviewer();
+            assigned.putIfAbsent(rv.getId(), rv);
+            ReviewStatus status = t.getStatus() == null ? ReviewStatus.PENDING : t.getStatus();
+            statsMap.computeIfAbsent(rv.getId(), k -> new HashMap<>())
+                    .merge(status, 1L, Long::sum);
+        }
+
+        Map<Long, ReviewerProfile> profileMap = reviewerProfileRepository.findAll().stream()
+                .collect(Collectors.toMap(ReviewerProfile::getUserId, p -> p, (a, b) -> a));
+
+        List<ReviewerExportRow> result = new ArrayList<>();
+        for (UserAccount u : assigned.values()) {
+            String groupCode = stage == ReviewStage.BOOK
+                    ? u.getReviewerGroupCode()
+                    : u.getInterviewGroupCode();
+            result.add(toExportRow(u, profileMap.get(u.getId()),
+                    statsMap.getOrDefault(u.getId(), new HashMap<>()),
+                    null, competition.getName(), stageLabel, groupCode));
+        }
+        sortExportRows(result);
+        return result;
+    }
+
+    private ReviewerExportRow toExportRow(UserAccount u,
+                                          ReviewerProfile p,
+                                          Map<ReviewStatus, Long> stats,
+                                          String finalSessionCodes,
+                                          String competitionName,
+                                          String stageLabel,
+                                          String groupCode) {
+        return ReviewerExportRow.builder()
+                .userId(u.getId())
+                .name(u.getName())
+                .phone(u.getPhone())
+                .title(u.getTitle())
+                .institutionName(u.getInstitution() == null ? null : u.getInstitution().getName())
+                .expertBackground(u.getExpertBackground())
+                .gender(p == null ? null : p.getGender())
+                .department(p == null ? null : p.getDepartment())
+                .position(p == null ? null : p.getPosition())
+                .idNumber(p == null ? null : p.getIdNumber())
+                .idCardFront(p == null ? null : (p.getIdCardFrontUrl() != null ? "已上传" : "未上传"))
+                .idCardBack(p == null ? null : (p.getIdCardBackUrl() != null ? "已上传" : "未上传"))
+                .bankName(p == null ? null : p.getBankName())
+                .bankCardNo(p == null ? null : p.getBankCardNo())
+                .backgroundsJson(p == null ? null : p.getBackgroundsJson())
+                .backgroundsOther(p == null ? null : p.getBackgroundsOther())
+                .toolsJson(p == null ? null : p.getToolsJson())
+                .toolsOther(p == null ? null : p.getToolsOther())
+                .topicsJson(p == null ? null : p.getTopicsJson())
+                .topicsOther(p == null ? null : p.getTopicsOther())
+                .experienceJson(p == null ? null : p.getExperienceJson())
+                .taskScored(stats.getOrDefault(ReviewStatus.SCORED, 0L))
+                .taskDraft(stats.getOrDefault(ReviewStatus.DRAFT, 0L))
+                .taskPending(stats.getOrDefault(ReviewStatus.PENDING, 0L))
+                .taskRecused(stats.getOrDefault(ReviewStatus.RECUSED, 0L))
+                .finalSessionCodes(finalSessionCodes)
+                .competitionName(competitionName)
+                .stageLabel(stageLabel)
+                .groupCode(groupCode)
+                .build();
+    }
+
+    private void sortExportRows(List<ReviewerExportRow> result) {
         result.sort((a, b) -> {
+            String ga = a.getGroupCode() == null ? "" : a.getGroupCode();
+            String gb = b.getGroupCode() == null ? "" : b.getGroupCode();
+            int g = ga.compareTo(gb);
+            if (g != 0) return g;
             String ia = a.getInstitutionName() == null ? "" : a.getInstitutionName();
             String ib = b.getInstitutionName() == null ? "" : b.getInstitutionName();
             int c = ia.compareTo(ib);
             return c != 0 ? c : (a.getName() == null ? "" : a.getName())
                     .compareTo(b.getName() == null ? "" : b.getName());
         });
-        return result;
     }
 
     /** 身份证脱敏：保留前6位和后4位，中间用 **** 替换 */
