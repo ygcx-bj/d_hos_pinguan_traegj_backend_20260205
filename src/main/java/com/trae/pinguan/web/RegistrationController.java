@@ -11,6 +11,7 @@ import com.trae.pinguan.domain.entity.RegistrationDraftMember;
 import com.trae.pinguan.domain.entity.RegistrationDraftProjectSummary;
 import com.trae.pinguan.domain.entity.RegistrationMember;
 import com.trae.pinguan.service.DraftMaterialService;
+import com.trae.pinguan.service.FileStorageService;
 import com.trae.pinguan.service.RegistrationDraftCompatService;
 import com.trae.pinguan.service.RegistrationDraftService;
 import com.trae.pinguan.service.RegistrationService;
@@ -20,13 +21,22 @@ import com.trae.pinguan.web.dto.*;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import java.io.InputStream;
+import java.io.UnsupportedEncodingException;
+import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import javax.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.core.io.InputStreamResource;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 @RequestMapping("/api/registrations")
@@ -39,6 +49,7 @@ public class RegistrationController {
     private final RegistrationDraftCompatService registrationDraftCompatService;
     private final MaterialService materialService;
     private final DraftMaterialService draftMaterialService;
+    private final FileStorageService fileStorageService;
     private final ReviewService reviewService;
     private final javax.servlet.http.HttpServletRequest request;
 
@@ -255,5 +266,79 @@ public class RegistrationController {
                     draftMaterialService.list(id), id));
         }
         return ApiResponse.ok(materialService.list(id));
+    }
+
+    @GetMapping("/{id}/materials/{materialId}/preview")
+    @Operation(summary = "预览报名材料（草稿/正式均可，inline）")
+    public ResponseEntity<InputStreamResource> previewMaterial(
+            @PathVariable Long id, @PathVariable Long materialId) {
+        return serveOwnMaterial(id, materialId, false);
+    }
+
+    @GetMapping("/{id}/materials/{materialId}/download")
+    @Operation(summary = "下载报名材料（草稿/正式均可）")
+    public ResponseEntity<InputStreamResource> downloadMaterial(
+            @PathVariable Long id, @PathVariable Long materialId) {
+        return serveOwnMaterial(id, materialId, true);
+    }
+
+    private ResponseEntity<InputStreamResource> serveOwnMaterial(
+            Long registrationId, Long materialId, boolean asAttachment) {
+        Long applicantId = getCurrentUserId();
+        String fileName;
+        String fileUrl;
+        if (isDraftRoute(registrationId, applicantId)) {
+            registrationDraftService.verifyOwnership(registrationId, applicantId);
+            RegistrationDraftMaterialFile material = draftMaterialService.getById(materialId);
+            if (material.getDraftId() == null || !material.getDraftId().equals(registrationId)) {
+                throw new IllegalArgumentException("材料不属于该草稿");
+            }
+            fileName = material.getFileName();
+            fileUrl = material.getFileUrl();
+        } else {
+            MaterialFile material = materialService.getById(materialId);
+            if (material.getRegistration() == null
+                    || !registrationId.equals(material.getRegistration().getId())) {
+                throw new IllegalArgumentException("材料不属于该报名");
+            }
+            Long ownerId = material.getRegistration().getApplicant().getId();
+            if (!applicantId.equals(ownerId)) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权查看该材料");
+            }
+            fileName = material.getFileName();
+            fileUrl = material.getFileUrl();
+        }
+        return buildFileResponse(fileName, fileUrl, asAttachment);
+    }
+
+    private ResponseEntity<InputStreamResource> buildFileResponse(
+            String fileName, String objectName, boolean asAttachment) {
+        InputStream inputStream = fileStorageService.getInputStream(objectName);
+        String safeName = fileName != null ? fileName : "file";
+        String encodedFilename;
+        try {
+            encodedFilename = URLEncoder.encode(safeName, "UTF-8").replace("+", "%20");
+        } catch (UnsupportedEncodingException e) {
+            throw new IllegalStateException("UTF-8 encoding not supported", e);
+        }
+        String lower = safeName.toLowerCase();
+        MediaType mediaType = MediaType.APPLICATION_OCTET_STREAM;
+        if (!asAttachment) {
+            if (lower.endsWith(".pdf")) {
+                mediaType = MediaType.APPLICATION_PDF;
+            } else if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) {
+                mediaType = MediaType.IMAGE_JPEG;
+            } else if (lower.endsWith(".png")) {
+                mediaType = MediaType.IMAGE_PNG;
+            } else if (lower.endsWith(".gif")) {
+                mediaType = MediaType.IMAGE_GIF;
+            }
+        }
+        String disposition = (asAttachment ? "attachment" : "inline")
+                + "; filename*=UTF-8''" + encodedFilename;
+        return ResponseEntity.ok()
+                .contentType(mediaType)
+                .header(HttpHeaders.CONTENT_DISPOSITION, disposition)
+                .body(new InputStreamResource(inputStream));
     }
 }
