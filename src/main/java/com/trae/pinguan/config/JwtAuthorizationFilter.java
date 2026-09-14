@@ -31,6 +31,7 @@ public class JwtAuthorizationFilter extends OncePerRequestFilter {
                 && !path.equals("/api/auth/self-change-password")
                 && !path.equals("/api/auth/notice/confirm");
         if (isPublicAuthPath
+                || path.startsWith("/api/internal/")
                 || path.startsWith("/swagger")
                 || path.startsWith("/v3/api-docs")
                 || path.startsWith("/actuator")) {

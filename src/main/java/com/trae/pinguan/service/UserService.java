@@ -407,6 +407,61 @@ public class UserService {
     public UserAccount findByPhone(String phone) {
         return userAccountRepository.findByPhone(phone).orElse(null);
     }
+
+    @Transactional
+    public UserAccount provisionFromUa(String phone, String password, String name, RoleType role,
+                                       Long institutionId, String title, String expertBackground) {
+        if (userAccountRepository.findByPhone(phone).isPresent()) {
+            throw new IllegalArgumentException("该手机号已在品管大赛系统存在账号");
+        }
+        Institution institution = resolveInstitution(institutionId);
+        if ((role == RoleType.CONTESTANT || role == RoleType.REVIEWER) && institution == null) {
+            throw new IllegalArgumentException("参赛者/评审专家必须填写机构");
+        }
+        UserAccount user = UserAccount.builder()
+                .phone(phone)
+                .password(passwordService.encode(password))
+                .name(name)
+                .title(title)
+                .role(role)
+                .institution(institution)
+                .expertBackground(expertBackground)
+                .enabled(true)
+                .createdAt(LocalDateTime.now())
+                .build();
+        UserAccount saved = userAccountRepository.save(user);
+        if (saved.getInstitution() != null) {
+            saved.getInstitution().getName();
+        }
+        return saved;
+    }
+
+    @Transactional
+    public UserAccount loginByPhone(String phone) {
+        UserAccount user = userAccountRepository.findByPhone(phone)
+                .orElseThrow(() -> new IllegalArgumentException("业务账号不存在"));
+        if (Boolean.FALSE.equals(user.getEnabled())) {
+            throw new IllegalArgumentException("该账号已被禁用，请联系管理员");
+        }
+        user.setLastLoginAt(LocalDateTime.now());
+        userAccountRepository.save(user);
+        if (user.getInstitution() != null) {
+            user.getInstitution().getName();
+        }
+        return user;
+    }
+
+    private Institution resolveInstitution(Long institutionId) {
+        if (institutionId == null) {
+            return null;
+        }
+        Institution existing = institutionRepository.findById(institutionId).orElse(null);
+        if (existing != null) {
+            return existing;
+        }
+        Long activated = constInitInstitutionService.activateInstitution(institutionId);
+        return institutionRepository.findById(activated).orElse(null);
+    }
     
     /**
      * OPS重置用户密码（直接重置，无需旧密码）

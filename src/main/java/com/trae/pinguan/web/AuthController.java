@@ -3,6 +3,7 @@ package com.trae.pinguan.web;
 import com.trae.pinguan.domain.entity.Competition;
 import com.trae.pinguan.domain.entity.UserAccount;
 import com.trae.pinguan.domain.enums.RoleType;
+import com.trae.pinguan.service.CaptchaService;
 import com.trae.pinguan.service.CompetitionService;
 import com.trae.pinguan.service.JwtService;
 import com.trae.pinguan.service.SmsService;
@@ -14,6 +15,7 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import javax.servlet.http.HttpServletRequest;
 import javax.validation.Valid;
@@ -38,6 +40,13 @@ public class AuthController {
     private final JwtService jwtService;
     private final SmsService smsService;
     private final CompetitionService competitionService;
+    private final CaptchaService captchaService;
+
+    @GetMapping("/captcha")
+    @Operation(summary = "获取图形验证码")
+    public ApiResponse<Map<String, String>> captcha() {
+        return ApiResponse.ok(captchaService.create());
+    }
 
     @PostMapping("/register")
     @Operation(
@@ -62,6 +71,7 @@ public class AuthController {
     @Operation(summary = "密码登录", description = "使用手机号和密码登录")
     public ApiResponse<LoginResponse> loginWithPassword(@Valid @RequestBody LoginWithPasswordRequest request) {
         try {
+            captchaService.validate(request.getCaptchaKey(), request.getCaptchaCode());
             UserAccount user = userService.login(request);
             return ApiResponse.ok(buildLoginResponse(user));
         } catch (IllegalArgumentException e) {
