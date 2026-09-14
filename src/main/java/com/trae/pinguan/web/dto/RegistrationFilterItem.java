@@ -17,7 +17,12 @@ public class RegistrationFilterItem {
     private Long registrationId;
     private String projectName;
     private String institutionName;
+    /** 报名时自选机构等级 label（由 institutionLevelCode 解析） */
     private String institutionLevel;
+    private String institutionLevelCode;
+    /** 报名时自选医院类型 label（由 hospitalTypeCode 解析） */
+    private String hospitalType;
+    private String hospitalTypeCode;
     private GroupType groupType;
     private String groupCode;
     private RegistrationStatus status;
@@ -32,7 +37,8 @@ public class RegistrationFilterItem {
     private List<MaterialFileSimple> paymentProofs = new ArrayList<>();
     
     public RegistrationFilterItem(Long registrationId, String projectName, String institutionName,
-                                  String institutionLevel, GroupType groupType, String groupCode,
+                                  String institutionLevelCode, String hospitalTypeCode,
+                                  GroupType groupType, String groupCode,
                                   RegistrationStatus status, LocalDateTime submittedAt,
                                   String subjectTypeCode, String methodCode,
                                   String subjectTypeLabel, String methodLabel, String applicantName) {
@@ -40,7 +46,8 @@ public class RegistrationFilterItem {
         this.registrationId = registrationId;
         this.projectName = projectName;
         this.institutionName = institutionName;
-        this.institutionLevel = institutionLevel;
+        this.institutionLevelCode = institutionLevelCode;
+        this.hospitalTypeCode = hospitalTypeCode;
         this.groupType = groupType;
         this.groupCode = groupCode;
         this.status = status;

@@ -11,6 +11,8 @@ CREATE TABLE IF NOT EXISTS `registration_drafts` (
   `project_leader_name`   VARCHAR(60)  NULL,
   `project_leader_phone`  VARCHAR(20)  NULL,
   `project_leader_title`  VARCHAR(60)  NULL,
+  `institution_level_code` VARCHAR(64) NULL COMMENT '机构等级字典code',
+  `hospital_type_code`     VARCHAR(64) NULL COMMENT '医院类型字典code',
   `created_at`            DATETIME(6)  NOT NULL,
   `updated_at`            DATETIME(6)  NOT NULL,
   PRIMARY KEY (`id`),
@@ -25,10 +27,11 @@ CREATE TABLE IF NOT EXISTS `registration_drafts` (
 CREATE TABLE IF NOT EXISTS `registration_draft_members` (
   `id`       BIGINT      NOT NULL AUTO_INCREMENT,
   `draft_id` BIGINT      NOT NULL,
-  `role`     VARCHAR(32) NOT NULL COMMENT 'PARTICIPANT|MENTOR',
+  `role`     VARCHAR(32) NOT NULL COMMENT 'LEADER|PARTICIPANT|MENTOR',
   `name`     VARCHAR(64) NOT NULL,
   `title`    VARCHAR(64) NOT NULL,
   `department` VARCHAR(64) NULL,
+  `sort_order` INT NULL COMMENT '参与人员排序，仅 PARTICIPANT 使用',
   PRIMARY KEY (`id`),
   KEY `idx_rdm_draft_id` (`draft_id`),
   CONSTRAINT `fk_rdm_draft` FOREIGN KEY (`draft_id`) REFERENCES `registration_drafts` (`id`) ON DELETE CASCADE

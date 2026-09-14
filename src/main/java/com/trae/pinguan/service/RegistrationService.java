@@ -8,6 +8,7 @@ import com.trae.pinguan.domain.entity.ProjectSummary;
 import com.trae.pinguan.domain.entity.Registration;
 import com.trae.pinguan.domain.entity.RegistrationMember;
 import com.trae.pinguan.domain.entity.UserAccount;
+import com.trae.pinguan.domain.enums.MemberRole;
 import com.trae.pinguan.domain.enums.RegistrationStatus;
 import com.trae.pinguan.repository.ActivityInfoRepository;
 import com.trae.pinguan.repository.CompetitionRepository;
@@ -73,6 +74,12 @@ public class RegistrationService {
     private static final String PAYMENT_PROOF_TYPE = "payment_proof";
     private static final String REGISTRATION_FORM_DOC_TYPE = "REGISTRATION_FORM_DOC";
     private static final String REGISTRATION_FORM_PDF_TYPE = "REGISTRATION_FORM_PDF";
+    private static final String REPORT_DOC_TYPE = "REPORT_DOC";
+    private static final String REPORT_PDF_TYPE = "REPORT_PDF";
+    private static final String LEGACY_REPORT_TYPE = "REPORT";
+    private static final int MAX_PARTICIPANTS = 10;
+    private static final String REGISTRATION_INSTITUTION_LEVEL_TYPE = "registration_institution_level";
+    private static final String HOSPITAL_TYPE = "hospital_type";
 
     @Transactional
     public Registration create(RegistrationCreateRequest request) {
@@ -108,8 +115,15 @@ public class RegistrationService {
         if (request.getProjectLeaderTitle() != null) {
             registration.setProjectLeaderTitle(request.getProjectLeaderTitle());
         }
+        if (request.getInstitutionLevelCode() != null) {
+            registration.setInstitutionLevelCode(request.getInstitutionLevelCode());
+        }
+        if (request.getHospitalTypeCode() != null) {
+            registration.setHospitalTypeCode(request.getHospitalTypeCode());
+        }
 
-        validateBasicGroupEligibility(registration.getInstitution(), registration.getGroupType());
+        validateBasicGroupEligibility(
+                registration.getInstitutionLevelCode(), registration.getInstitution(), registration.getGroupType());
         return registrationRepository.save(registration);
     }
 
@@ -120,6 +134,12 @@ public class RegistrationService {
         if (request.getMembers().size() > 20) {
             throw new IllegalArgumentException("人员数量超限");
         }
+        long participantCount = request.getMembers().stream()
+                .filter(m -> m.getRole() == MemberRole.PARTICIPANT)
+                .count();
+        if (participantCount > MAX_PARTICIPANTS) {
+            throw new IllegalArgumentException("参与人员最多" + MAX_PARTICIPANTS + "人");
+        }
         List<RegistrationMember> existing = memberRepository.findByRegistrationId(registration.getId());
         memberRepository.deleteAll(existing);
         List<RegistrationMember> members = request.getMembers().stream()
@@ -129,6 +149,7 @@ public class RegistrationService {
                         .name(item.getName())
                         .title(item.getTitle())
                         .department(item.getDepartment())
+                        .sortOrder(item.getSortOrder())
                         .build())
                 .collect(Collectors.toList());
         return memberRepository.saveAll(members);
@@ -192,6 +213,8 @@ public class RegistrationService {
             }
         }
 
+        validateProjectLeader(registration);
+        validateInstitutionLevelAndHospitalType(registration);
         validateRequiredMaterialsBeforeSubmit(registrationId);
 
         registration.setStatus(RegistrationStatus.SUBMITTED);
@@ -316,6 +339,9 @@ public class RegistrationService {
                 .competitionId(competitionId)
                 .competitionName(competitionName)
                 .institution(institutionInfo)
+                .institutionLevelLabel(resolveInstitutionLevelLabel(
+                        registration.getInstitutionLevelCode(), registration.getInstitution()))
+                .hospitalTypeLabel(resolveHospitalTypeLabel(registration.getHospitalTypeCode()))
                 .members(members)
                 .activityInfo(activityDetail)
                 .projectSummary(summary)
@@ -408,7 +434,8 @@ public class RegistrationService {
                 .createdAt(reg.getCreatedAt())
                 .institutionId(institution != null ? institution.getId() : null)
                 .institutionName(institution != null ? institution.getName() : null)
-                .institutionLevel(institution != null ? institution.getLevel() : null)
+                .institutionLevel(resolveInstitutionLevelLabel(
+                        reg.getInstitutionLevelCode(), institution))
                 .competitionId(competition != null ? competition.getId() : null)
                 .competitionName(competition != null ? competition.getName() : null)
                 .build();
@@ -479,6 +506,8 @@ public class RegistrationService {
             if (item.getSubjectTypeCode() != null) {
                 item.setSubjectTypeLabel(labelMap.getOrDefault(item.getSubjectTypeCode(), item.getSubjectTypeCode()));
             }
+            item.setInstitutionLevel(resolveInstitutionLevelLabel(item.getInstitutionLevelCode(), null));
+            item.setHospitalType(resolveHospitalTypeLabel(item.getHospitalTypeCode()));
         }
 
         // 批量查询材料文件
@@ -684,6 +713,18 @@ public class RegistrationService {
                 .orElse(code);
     }
 
+    private void validateProjectLeader(Registration registration) {
+        if (registration.getProjectLeaderName() == null || registration.getProjectLeaderName().trim().isEmpty()) {
+            throw new IllegalArgumentException("请填写项目负责人姓名");
+        }
+        if (registration.getProjectLeaderPhone() == null || registration.getProjectLeaderPhone().trim().isEmpty()) {
+            throw new IllegalArgumentException("请填写项目负责人电话");
+        }
+        if (registration.getProjectLeaderTitle() == null || registration.getProjectLeaderTitle().trim().isEmpty()) {
+            throw new IllegalArgumentException("请填写项目负责人职称");
+        }
+    }
+
     private void validateRequiredMaterialsBeforeSubmit(Long registrationId) {
         List<MaterialFile> files = materialRepository.findByRegistrationId(registrationId);
         boolean hasRegFormDoc = files.stream()
@@ -693,18 +734,96 @@ public class RegistrationService {
         if (!hasRegFormDoc || !hasRegFormPdf) {
             throw new IllegalArgumentException("提交前需同时上传报名表Word和PDF（盖章扫描件）");
         }
+        if (!hasReportDoc(files) || !hasReportPdf(files)) {
+            throw new IllegalArgumentException("提交前需同时上传成果报告书 Word 和 PDF");
+        }
     }
 
-    private void validateBasicGroupEligibility(Institution institution, com.trae.pinguan.domain.enums.GroupType groupType) {
-        if (institution == null || groupType == null) {
+    private boolean hasReportDoc(List<MaterialFile> files) {
+        return files.stream().anyMatch(m -> {
+            String type = m.getType();
+            if (type == null) {
+                return false;
+            }
+            if (REPORT_DOC_TYPE.equalsIgnoreCase(type)) {
+                return true;
+            }
+            return LEGACY_REPORT_TYPE.equalsIgnoreCase(type) && isWordFileName(m.getFileName());
+        });
+    }
+
+    private boolean hasReportPdf(List<MaterialFile> files) {
+        return files.stream().anyMatch(m -> {
+            String type = m.getType();
+            if (type == null) {
+                return false;
+            }
+            if (REPORT_PDF_TYPE.equalsIgnoreCase(type)) {
+                return true;
+            }
+            return LEGACY_REPORT_TYPE.equalsIgnoreCase(type) && isPdfFileName(m.getFileName());
+        });
+    }
+
+    private boolean isWordFileName(String fileName) {
+        if (fileName == null) {
+            return false;
+        }
+        String lower = fileName.toLowerCase(java.util.Locale.ROOT);
+        return lower.endsWith(".doc") || lower.endsWith(".docx");
+    }
+
+    private boolean isPdfFileName(String fileName) {
+        return fileName != null && fileName.toLowerCase(java.util.Locale.ROOT).endsWith(".pdf");
+    }
+
+    private void validateInstitutionLevelAndHospitalType(Registration registration) {
+        if (registration.getInstitutionLevelCode() == null || registration.getInstitutionLevelCode().trim().isEmpty()) {
+            throw new IllegalArgumentException("请选择机构等级");
+        }
+        if (registration.getHospitalTypeCode() == null || registration.getHospitalTypeCode().trim().isEmpty()) {
+            throw new IllegalArgumentException("请选择医院类型");
+        }
+    }
+
+    private void validateBasicGroupEligibility(String institutionLevelCode, Institution institution,
+                                               com.trae.pinguan.domain.enums.GroupType groupType) {
+        if (groupType == null) {
             return;
         }
         if (groupType == com.trae.pinguan.domain.enums.GroupType.BASIC) {
-            String level = institution.getLevel() == null ? "" : institution.getLevel().trim();
+            String level = resolveInstitutionLevelLabel(institutionLevelCode, institution);
             if (level.startsWith("三级")) {
                 throw new IllegalArgumentException("三级医疗机构不可选择基层组，请选择综合组或进阶组");
             }
         }
+    }
+
+    private String resolveInstitutionLevelLabel(String institutionLevelCode, Institution institution) {
+        if (institutionLevelCode != null && !institutionLevelCode.trim().isEmpty()) {
+            com.trae.pinguan.domain.entity.DictionaryItem item = dictionaryItemRepository
+                    .findByTypeAndCode(REGISTRATION_INSTITUTION_LEVEL_TYPE, institutionLevelCode);
+            if (item != null && Boolean.TRUE.equals(item.getActive())) {
+                return item.getLabel().trim();
+            }
+            return institutionLevelCode.trim();
+        }
+        if (institution != null && institution.getLevel() != null) {
+            return institution.getLevel().trim();
+        }
+        return "";
+    }
+
+    private String resolveHospitalTypeLabel(String hospitalTypeCode) {
+        if (hospitalTypeCode == null || hospitalTypeCode.trim().isEmpty()) {
+            return "";
+        }
+        com.trae.pinguan.domain.entity.DictionaryItem item = dictionaryItemRepository
+                .findByTypeAndCode(HOSPITAL_TYPE, hospitalTypeCode);
+        if (item != null && Boolean.TRUE.equals(item.getActive())) {
+            return item.getLabel().trim();
+        }
+        return hospitalTypeCode.trim();
     }
     
     /**

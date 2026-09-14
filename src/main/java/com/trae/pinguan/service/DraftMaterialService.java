@@ -30,7 +30,9 @@ public class DraftMaterialService {
     private static final int EVIDENCE_MAX_COUNT = 5;
     private static final String REGISTRATION_FORM_DOC_TYPE = "REGISTRATION_FORM_DOC";
     private static final String REGISTRATION_FORM_PDF_TYPE = "REGISTRATION_FORM_PDF";
-    private static final String REPORT_TYPE = "REPORT";
+    private static final String REPORT_DOC_TYPE = "REPORT_DOC";
+    private static final String REPORT_PDF_TYPE = "REPORT_PDF";
+    private static final String LEGACY_REPORT_TYPE = "REPORT";
     private static final String[] ALLOWED_EXTENSIONS = {
             "pdf", "doc", "docx", "xls", "xlsx",
             "ppt", "pptx", "zip", "rar",
@@ -41,6 +43,10 @@ public class DraftMaterialService {
     private static final Set<String> REG_FORM_DOC_ALLOWED_EXTENSIONS = new HashSet<>(
             Arrays.asList("doc", "docx"));
     private static final Set<String> REG_FORM_PDF_ALLOWED_EXTENSIONS = new HashSet<>(
+            Arrays.asList("pdf"));
+    private static final Set<String> REPORT_DOC_ALLOWED_EXTENSIONS = new HashSet<>(
+            Arrays.asList("doc", "docx"));
+    private static final Set<String> REPORT_PDF_ALLOWED_EXTENSIONS = new HashSet<>(
             Arrays.asList("pdf"));
 
     public List<RegistrationDraftMaterialFile> list(Long draftId) {
@@ -184,8 +190,16 @@ public class DraftMaterialService {
                 && !REG_FORM_PDF_ALLOWED_EXTENSIONS.contains(ext)) {
             throw new IllegalArgumentException("REGISTRATION_FORM_PDF 仅支持 PDF");
         }
-        if (REPORT_TYPE.equalsIgnoreCase(type) && !"pdf".equals(ext)) {
-            throw new IllegalArgumentException("成果报告书（REPORT）仅支持 PDF 格式，请将文件转换为 PDF 后重新上传");
+        if (REPORT_DOC_TYPE.equalsIgnoreCase(type)
+                && !REPORT_DOC_ALLOWED_EXTENSIONS.contains(ext)) {
+            throw new IllegalArgumentException("成果报告书 Word（REPORT_DOC）仅支持 doc, docx");
+        }
+        if (REPORT_PDF_TYPE.equalsIgnoreCase(type)
+                && !REPORT_PDF_ALLOWED_EXTENSIONS.contains(ext)) {
+            throw new IllegalArgumentException("成果报告书 PDF（REPORT_PDF）仅支持 pdf");
+        }
+        if (LEGACY_REPORT_TYPE.equalsIgnoreCase(type) && !"pdf".equals(ext)) {
+            throw new IllegalArgumentException("成果报告书（REPORT）历史类型仅支持 PDF，请改用 REPORT_DOC / REPORT_PDF");
         }
     }
 

@@ -43,6 +43,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
 @RestController
@@ -148,6 +149,15 @@ public class AdminReviewerController {
         return ApiResponse.ok(reviewerService.upsertProfile(id, request));
     }
 
+    @PostMapping("/{id}/profile/id-card")
+    @Operation(summary = "管理员上传评委身份证图片（side=FRONT 或 BACK）")
+    public ApiResponse<ReviewerProfileDto> uploadIdCard(@PathVariable Long id,
+                                                        @RequestParam String side,
+                                                        @RequestPart MultipartFile file) {
+        requireCommitteeOrOps();
+        return ApiResponse.ok(reviewerService.uploadIdCard(id, side, file));
+    }
+
     @PutMapping("/{id}/institution")
     @Operation(summary = "管理员修改评委所属机构（记录变更日志）")
     public ApiResponse<Void> changeInstitution(@PathVariable Long id,
@@ -203,13 +213,7 @@ public class AdminReviewerController {
                         "ID", "姓名", "手机号", "职称", "机构",
                         "专家背景",
                         "性别", "科室", "职务",
-                        "身份证号", "身份证正面", "身份证背面",
-                        "开户银行", "银行卡号",
-                        "专业背景", "专业背景(其他)",
-                        "熟悉工具", "熟悉工具(其他)",
-                        "擅长主题", "擅长主题(其他)",
-                        "品管经验",
-                        "已提交", "草稿中", "待评审", "已规避"
+                        "身份证号", "开户银行", "银行卡号"
                     }
                     : new String[] {
                         "ID", "姓名", "手机号", "职称", "机构",
@@ -250,22 +254,24 @@ public class AdminReviewerController {
                 row.createCell(col++).setCellValue(s(r.getDepartment()));
                 row.createCell(col++).setCellValue(s(r.getPosition()));
                 row.createCell(col++).setCellValue(s(r.getIdNumber()));
-                row.createCell(col++).setCellValue(s(r.getIdCardFront()));
-                row.createCell(col++).setCellValue(s(r.getIdCardBack()));
+                if (!byStage) {
+                    row.createCell(col++).setCellValue(s(r.getIdCardFront()));
+                    row.createCell(col++).setCellValue(s(r.getIdCardBack()));
+                }
                 row.createCell(col++).setCellValue(s(r.getBankName()));
                 row.createCell(col++).setCellValue(s(r.getBankCardNo()));
-                row.createCell(col++).setCellValue(decodeJson(r.getBackgroundsJson(), BACKGROUNDS));
-                row.createCell(col++).setCellValue(s(r.getBackgroundsOther()));
-                row.createCell(col++).setCellValue(decodeJson(r.getToolsJson(), TOOLS));
-                row.createCell(col++).setCellValue(s(r.getToolsOther()));
-                row.createCell(col++).setCellValue(decodeJson(r.getTopicsJson(), TOPICS));
-                row.createCell(col++).setCellValue(s(r.getTopicsOther()));
-                row.createCell(col++).setCellValue(decodeJson(r.getExperienceJson(), EXPERIENCE));
-                row.createCell(col++).setCellValue(r.getTaskScored() != null ? r.getTaskScored() : 0L);
-                row.createCell(col++).setCellValue(r.getTaskDraft()  != null ? r.getTaskDraft()  : 0L);
-                row.createCell(col++).setCellValue(r.getTaskPending()!= null ? r.getTaskPending(): 0L);
-                row.createCell(col++).setCellValue(r.getTaskRecused()!= null ? r.getTaskRecused(): 0L);
                 if (!byStage) {
+                    row.createCell(col++).setCellValue(decodeJson(r.getBackgroundsJson(), BACKGROUNDS));
+                    row.createCell(col++).setCellValue(s(r.getBackgroundsOther()));
+                    row.createCell(col++).setCellValue(decodeJson(r.getToolsJson(), TOOLS));
+                    row.createCell(col++).setCellValue(s(r.getToolsOther()));
+                    row.createCell(col++).setCellValue(decodeJson(r.getTopicsJson(), TOPICS));
+                    row.createCell(col++).setCellValue(s(r.getTopicsOther()));
+                    row.createCell(col++).setCellValue(decodeJson(r.getExperienceJson(), EXPERIENCE));
+                    row.createCell(col++).setCellValue(r.getTaskScored() != null ? r.getTaskScored() : 0L);
+                    row.createCell(col++).setCellValue(r.getTaskDraft()  != null ? r.getTaskDraft()  : 0L);
+                    row.createCell(col++).setCellValue(r.getTaskPending()!= null ? r.getTaskPending(): 0L);
+                    row.createCell(col++).setCellValue(r.getTaskRecused()!= null ? r.getTaskRecused(): 0L);
                     row.createCell(col).setCellValue(s(r.getFinalSessionCodes()));
                 }
             }
@@ -352,27 +358,98 @@ public class AdminReviewerController {
         }
     }
 
+    @GetMapping("/export/id-cards")
+    @Operation(summary = "按赛事阶段导出专家身份证 ZIP（每人一个姓名文件夹）",
+               description = "stage=BOOK/INTERVIEW，必须传 competitionId")
+    public void exportStageIdCardsZip(@RequestParam Long competitionId,
+                                      @RequestParam String stage,
+                                      HttpServletResponse response) throws IOException {
+        requireCommitteeOrOps();
+        ReviewStage parsedStage = parseExportStage(stage);
+        if (parsedStage == null) {
+            throw new IllegalArgumentException("stage 仅支持 BOOK 或 INTERVIEW");
+        }
+        java.util.List<Object[]> entries = reviewerService.listIdCardEntriesForStage(competitionId, parsedStage);
+        if (entries.isEmpty()) {
+            String label = parsedStage == ReviewStage.BOOK ? "书审" : "面谈";
+            throw new IllegalArgumentException("该赛事暂无已分配" + label + "专家的身份证照片");
+        }
+        String prefix = parsedStage == ReviewStage.BOOK ? "书审专家身份证" : "面谈专家身份证";
+        writeIdCardsZipByNameFolder(response, entries, prefix);
+    }
+
     @GetMapping("/id-cards/download")
     @Operation(summary = "批量打包下载所有评委身份证照片（ZIP）")
     public void downloadIdCardsZip(HttpServletResponse response) throws IOException {
         requireCommitteeOrOps();
-        java.util.List<Object[]> entries = reviewerService.listIdCardEntries();
+        writeIdCardsZip(response, reviewerService.listIdCardEntries(), "身份证照片");
+    }
+
+    @PostMapping("/id-cards/download")
+    @Operation(summary = "打包下载所选评委身份证照片（ZIP）")
+    public void downloadSelectedIdCardsZip(@RequestBody java.util.List<Long> ids,
+                                           HttpServletResponse response) throws IOException {
+        requireCommitteeOrOps();
+        if (ids == null || ids.isEmpty()) {
+            throw new IllegalArgumentException("请选择要下载的专家");
+        }
+        java.util.List<Object[]> entries = reviewerService.listIdCardEntriesByIds(ids);
+        if (entries.isEmpty()) {
+            throw new IllegalArgumentException("所选专家暂无已上传的身份证照片");
+        }
+        writeIdCardsZip(response, entries, "身份证照片_已选");
+    }
+
+    private void writeIdCardsZipByNameFolder(HttpServletResponse response,
+                                             java.util.List<Object[]> entries,
+                                             String filePrefix) throws IOException {
         String date = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"));
-        String filename = URLEncoder.encode("身份证照片_" + date + ".zip", StandardCharsets.UTF_8.name());
+        String filename = URLEncoder.encode(filePrefix + "_" + date + ".zip", StandardCharsets.UTF_8.name());
         response.setContentType("application/zip");
         response.setHeader("Content-Disposition", "attachment; filename*=UTF-8''" + filename);
 
-        // 同一姓名可能重复，用计数器去重
         java.util.Map<String, Integer> nameCount = new java.util.HashMap<>();
         try (ZipOutputStream zos = new ZipOutputStream(response.getOutputStream())) {
-            zos.setLevel(0); // 图片已压缩，不再压缩节省 CPU
+            zos.setLevel(0);
             for (Object[] entry : entries) {
-                String name     = (String) entry[1];
+                String name = (String) entry[1];
+                String frontUrl = (String) entry[3];
+                String backUrl = (String) entry[4];
+
+                String safeName = name == null ? "未命名" : name.trim().replaceAll("[\\\\/:*?\"<>|]", "_");
+                if (safeName.isEmpty()) {
+                    safeName = "未命名";
+                }
+                int seq = nameCount.merge(safeName, 1, Integer::sum);
+                String folder = seq > 1 ? safeName + "_" + seq : safeName;
+
+                if (frontUrl != null) {
+                    addZipEntry(zos, folder + "/正面.jpg", frontUrl);
+                }
+                if (backUrl != null) {
+                    addZipEntry(zos, folder + "/反面.jpg", backUrl);
+                }
+            }
+        }
+    }
+
+    private void writeIdCardsZip(HttpServletResponse response,
+                                 java.util.List<Object[]> entries,
+                                 String filePrefix) throws IOException {
+        String date = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"));
+        String filename = URLEncoder.encode(filePrefix + "_" + date + ".zip", StandardCharsets.UTF_8.name());
+        response.setContentType("application/zip");
+        response.setHeader("Content-Disposition", "attachment; filename*=UTF-8''" + filename);
+
+        java.util.Map<String, Integer> nameCount = new java.util.HashMap<>();
+        try (ZipOutputStream zos = new ZipOutputStream(response.getOutputStream())) {
+            zos.setLevel(0);
+            for (Object[] entry : entries) {
+                String name = (String) entry[1];
                 String instName = (String) entry[2];
                 String frontUrl = (String) entry[3];
-                String backUrl  = (String) entry[4];
+                String backUrl = (String) entry[4];
 
-                // 去除文件名非法字符
                 String safeName = (name + "_" + instName).replaceAll("[\\\\/:*?\"<>|]", "_");
                 int seq = nameCount.merge(safeName, 1, Integer::sum);
                 String prefix = seq > 1 ? safeName + "_" + seq : safeName;

@@ -23,5 +23,8 @@ public class MemberUpsertRequest {
         @javax.validation.constraints.NotBlank(message = "职称不能为空")
         private String title;
         private String department;  // 可选字段
+
+        /** 参与人员排序（PARTICIPANT 必填） */
+        private Integer sortOrder;
     }
 }

@@ -6,6 +6,7 @@ import com.trae.pinguan.domain.entity.Institution;
 import com.trae.pinguan.domain.entity.MaterialFile;
 import com.trae.pinguan.domain.entity.ProjectSummary;
 import com.trae.pinguan.domain.entity.Registration;
+import com.trae.pinguan.domain.entity.DictionaryItem;
 import com.trae.pinguan.domain.entity.RegistrationDraft;
 import com.trae.pinguan.domain.entity.RegistrationDraftActivityInfo;
 import com.trae.pinguan.domain.entity.RegistrationDraftMaterialFile;
@@ -14,6 +15,7 @@ import com.trae.pinguan.domain.entity.RegistrationDraftProjectSummary;
 import com.trae.pinguan.domain.entity.RegistrationMember;
 import com.trae.pinguan.domain.entity.UserAccount;
 import com.trae.pinguan.domain.enums.GroupType;
+import com.trae.pinguan.domain.enums.MemberRole;
 import com.trae.pinguan.domain.enums.RegistrationStatus;
 import com.trae.pinguan.exception.DuplicateProjectNameException;
 import com.trae.pinguan.repository.ActivityInfoRepository;
@@ -29,7 +31,6 @@ import com.trae.pinguan.repository.RegistrationDraftProjectSummaryRepository;
 import com.trae.pinguan.repository.RegistrationDraftRepository;
 import com.trae.pinguan.repository.RegistrationMemberRepository;
 import com.trae.pinguan.repository.RegistrationRepository;
-import com.trae.pinguan.repository.SystemSettingRepository;
 import com.trae.pinguan.repository.UserAccountRepository;
 import com.trae.pinguan.web.dto.ActivityInfoDetailResponse;
 import com.trae.pinguan.web.dto.ActivityInfoRequest;
@@ -57,6 +58,11 @@ public class RegistrationDraftService {
     private static final String PAYMENT_PROOF_TYPE = "payment_proof";
     private static final String REGISTRATION_FORM_DOC_TYPE = "REGISTRATION_FORM_DOC";
     private static final String REGISTRATION_FORM_PDF_TYPE = "REGISTRATION_FORM_PDF";
+    private static final String REPORT_DOC_TYPE = "REPORT_DOC";
+    private static final String REPORT_PDF_TYPE = "REPORT_PDF";
+    private static final String LEGACY_REPORT_TYPE = "REPORT";
+    private static final int MAX_PARTICIPANTS = 10;
+    private static final String REGISTRATION_INSTITUTION_LEVEL_TYPE = "registration_institution_level";
 
     private final RegistrationDraftRepository draftRepository;
     private final RegistrationDraftMemberRepository draftMemberRepository;
@@ -72,7 +78,7 @@ public class RegistrationDraftService {
     private final InstitutionRepository institutionRepository;
     private final UserAccountRepository userAccountRepository;
     private final DictionaryItemRepository dictionaryItemRepository;
-    private final SystemSettingRepository systemSettingRepository;
+    private final RegistrationIdAllocatorService registrationIdAllocatorService;
     private final RegistrationService registrationService;
 
     @Transactional
@@ -92,7 +98,7 @@ public class RegistrationDraftService {
                 throw new IllegalArgumentException("用户未绑定机构，无法创建报名草稿");
             }
         }
-        validateBasicGroupEligibility(institution, request.getGroupType());
+        validateBasicGroupEligibility(request.getInstitutionLevelCode(), institution, request.getGroupType());
 
         LocalDateTime now = LocalDateTime.now();
         RegistrationDraft draft = RegistrationDraft.builder()
@@ -101,6 +107,11 @@ public class RegistrationDraftService {
                 .applicant(applicant)
                 .projectName(request.getProjectName())
                 .groupType(request.getGroupType())
+                .projectLeaderName(request.getProjectLeaderName())
+                .projectLeaderPhone(request.getProjectLeaderPhone())
+                .projectLeaderTitle(request.getProjectLeaderTitle())
+                .institutionLevelCode(request.getInstitutionLevelCode())
+                .hospitalTypeCode(request.getHospitalTypeCode())
                 .createdAt(now)
                 .updatedAt(now)
                 .build();
@@ -130,7 +141,13 @@ public class RegistrationDraftService {
         if (request.getProjectLeaderTitle() != null) {
             draft.setProjectLeaderTitle(request.getProjectLeaderTitle());
         }
-        validateBasicGroupEligibility(draft.getInstitution(), draft.getGroupType());
+        if (request.getInstitutionLevelCode() != null) {
+            draft.setInstitutionLevelCode(request.getInstitutionLevelCode());
+        }
+        if (request.getHospitalTypeCode() != null) {
+            draft.setHospitalTypeCode(request.getHospitalTypeCode());
+        }
+        validateBasicGroupEligibility(draft.getInstitutionLevelCode(), draft.getInstitution(), draft.getGroupType());
         draft.setUpdatedAt(LocalDateTime.now());
         return draftRepository.save(draft);
     }
@@ -141,6 +158,12 @@ public class RegistrationDraftService {
         if (request.getMembers().size() > 20) {
             throw new IllegalArgumentException("人员数量超限");
         }
+        long participantCount = request.getMembers().stream()
+                .filter(m -> m.getRole() == MemberRole.PARTICIPANT)
+                .count();
+        if (participantCount > MAX_PARTICIPANTS) {
+            throw new IllegalArgumentException("参与人员最多" + MAX_PARTICIPANTS + "人");
+        }
         draftMemberRepository.deleteByDraftId(draftId);
         List<RegistrationDraftMember> members = request.getMembers().stream()
                 .map(item -> RegistrationDraftMember.builder()
@@ -149,6 +172,7 @@ public class RegistrationDraftService {
                         .name(item.getName())
                         .title(item.getTitle())
                         .department(item.getDepartment())
+                        .sortOrder(item.getSortOrder())
                         .build())
                 .collect(Collectors.toList());
         draft.setUpdatedAt(LocalDateTime.now());
@@ -198,52 +222,6 @@ public class RegistrationDraftService {
         return draftSummaryRepository.save(summary);
     }
 
-    /**
-     * 生成年份前缀的报名编号：{YYYY}{NNNN}（8位）。
-     * 年份取赛事 registerStart 年；为 null 则取 createdAt 年；仍为 null 取当前年。
-     * 序列号通过 system_settings 中 regSeq_{year} 原子自增维护。
-     * 必须在事务内调用。
-     */
-    private long nextRegistrationId(Competition competition) {
-        int year;
-        if (competition.getRegisterStart() != null) {
-            year = competition.getRegisterStart().getYear();
-        } else if (competition.getCreatedAt() != null) {
-            year = competition.getCreatedAt().getYear();
-        } else {
-            year = java.time.LocalDate.now().getYear();
-        }
-        String seqKey = "regSeq_" + year;
-        // 先确保行存在（无锁），再用 FOR UPDATE 加锁读取，防止并发重复
-        if (!systemSettingRepository.findBySettingKey(seqKey).isPresent()) {
-            com.trae.pinguan.domain.entity.SystemSetting init =
-                    com.trae.pinguan.domain.entity.SystemSetting.builder()
-                            .settingKey(seqKey)
-                            .settingValue("0")
-                            .updatedAt(java.time.LocalDateTime.now())
-                            .build();
-            try { systemSettingRepository.saveAndFlush(init); } catch (Exception ignored) { /* 并发初始化时可能重复，忽略 */ }
-        }
-        // SELECT FOR UPDATE：锁住该行，同一时刻只有一个事务能进入
-        com.trae.pinguan.domain.entity.SystemSetting setting =
-                systemSettingRepository.findBySettingKeyForUpdate(seqKey)
-                        .orElseThrow(() -> new IllegalStateException("regSeq row missing: " + seqKey));
-        long seq = Long.parseLong(setting.getSettingValue()) + 1;
-        setting.setSettingValue(String.valueOf(seq));
-        setting.setUpdatedAt(java.time.LocalDateTime.now());
-        systemSettingRepository.save(setting);
-        long newId = (long) year * 10000L + seq;
-        // 安全检查：若 ID 已存在则继续递增（极罕见，防止与旧 auto_increment 数据冲突）
-        while (registrationRepository.existsById(newId)) {
-            seq++;
-            setting.setSettingValue(String.valueOf(seq));
-            systemSettingRepository.save(setting);
-            newId = (long) year * 10000L + seq;
-        }
-        log.info("新报名编号 year={} seq={} id={}", year, seq, newId);
-        return newId;
-    }
-
     @Transactional
     public Registration submit(Long draftId, Long applicantId) {
         RegistrationDraft draft = requireOwnedDraft(draftId, applicantId);
@@ -261,10 +239,12 @@ public class RegistrationDraftService {
                 throw new DuplicateProjectNameException(blocked);
             }
         }
+        validateProjectLeader(draft);
+        validateInstitutionLevelAndHospitalType(draft);
         validateRequiredMaterialsBeforeSubmit(draftId);
 
         LocalDateTime now = LocalDateTime.now();
-        long newId = nextRegistrationId(draft.getCompetition());
+        long newId = registrationIdAllocatorService.allocate(draft.getCompetition());
         Registration registration = Registration.builder()
                 .id(newId)
                 .competition(draft.getCompetition())
@@ -278,6 +258,8 @@ public class RegistrationDraftService {
                 .projectLeaderName(draft.getProjectLeaderName())
                 .projectLeaderPhone(draft.getProjectLeaderPhone())
                 .projectLeaderTitle(draft.getProjectLeaderTitle())
+                .institutionLevelCode(draft.getInstitutionLevelCode())
+                .hospitalTypeCode(draft.getHospitalTypeCode())
                 .build();
         registration = registrationRepository.save(registration);
         final Registration savedRegistration = registration;
@@ -289,6 +271,7 @@ public class RegistrationDraftService {
                     .name(dm.getName())
                     .title(dm.getTitle())
                     .department(dm.getDepartment())
+                    .sortOrder(dm.getSortOrder())
                     .build());
         }
 
@@ -440,7 +423,8 @@ public class RegistrationDraftService {
                             .createdAt(draft.getCreatedAt())
                             .institutionId(institution != null ? institution.getId() : null)
                             .institutionName(institution != null ? institution.getName() : null)
-                            .institutionLevel(institution != null ? institution.getLevel() : null)
+                            .institutionLevel(resolveInstitutionLevelLabel(
+                                    draft.getInstitutionLevelCode(), institution))
                             .competitionId(competition != null ? competition.getId() : null)
                             .competitionName(competition != null ? competition.getName() : null)
                             .build();
@@ -498,6 +482,18 @@ public class RegistrationDraftService {
         draftRepository.deleteById(draftId);
     }
 
+    private void validateProjectLeader(RegistrationDraft draft) {
+        if (draft.getProjectLeaderName() == null || draft.getProjectLeaderName().trim().isEmpty()) {
+            throw new IllegalArgumentException("请填写项目负责人姓名");
+        }
+        if (draft.getProjectLeaderPhone() == null || draft.getProjectLeaderPhone().trim().isEmpty()) {
+            throw new IllegalArgumentException("请填写项目负责人电话");
+        }
+        if (draft.getProjectLeaderTitle() == null || draft.getProjectLeaderTitle().trim().isEmpty()) {
+            throw new IllegalArgumentException("请填写项目负责人职称");
+        }
+    }
+
     private void validateRequiredMaterialsBeforeSubmit(Long draftId) {
         List<RegistrationDraftMaterialFile> files = draftMaterialRepository.findByDraftId(draftId);
         boolean hasRegFormDoc = files.stream()
@@ -507,18 +503,90 @@ public class RegistrationDraftService {
         if (!hasRegFormDoc || !hasRegFormPdf) {
             throw new IllegalArgumentException("提交前需同时上传报名表Word和PDF（盖章扫描件）");
         }
+        if (!hasReportDoc(files) || !hasReportPdf(files)) {
+            throw new IllegalArgumentException("提交前需同时上传成果报告书 Word 和 PDF");
+        }
     }
 
-    private void validateBasicGroupEligibility(Institution institution, GroupType groupType) {
-        if (institution == null || groupType == null) {
+    private boolean hasReportDoc(List<RegistrationDraftMaterialFile> files) {
+        return files.stream().anyMatch(m -> {
+            String type = m.getType();
+            if (type == null) {
+                return false;
+            }
+            if (REPORT_DOC_TYPE.equalsIgnoreCase(type)) {
+                return true;
+            }
+            return LEGACY_REPORT_TYPE.equalsIgnoreCase(type) && isWordFileName(m.getFileName());
+        });
+    }
+
+    private boolean hasReportPdf(List<RegistrationDraftMaterialFile> files) {
+        return files.stream().anyMatch(m -> {
+            String type = m.getType();
+            if (type == null) {
+                return false;
+            }
+            if (REPORT_PDF_TYPE.equalsIgnoreCase(type)) {
+                return true;
+            }
+            return LEGACY_REPORT_TYPE.equalsIgnoreCase(type) && isPdfFileName(m.getFileName());
+        });
+    }
+
+    private boolean isWordFileName(String fileName) {
+        if (fileName == null) {
+            return false;
+        }
+        String lower = fileName.toLowerCase(java.util.Locale.ROOT);
+        return lower.endsWith(".doc") || lower.endsWith(".docx");
+    }
+
+    private boolean isPdfFileName(String fileName) {
+        return fileName != null && fileName.toLowerCase(java.util.Locale.ROOT).endsWith(".pdf");
+    }
+
+    private void validateInstitutionLevelAndHospitalType(RegistrationDraft draft) {
+        if (draft.getInstitutionLevelCode() == null || draft.getInstitutionLevelCode().trim().isEmpty()) {
+            throw new IllegalArgumentException("请选择机构等级");
+        }
+        if (draft.getHospitalTypeCode() == null || draft.getHospitalTypeCode().trim().isEmpty()) {
+            throw new IllegalArgumentException("请选择医院类型");
+        }
+    }
+
+    private void validateBasicGroupEligibility(String institutionLevelCode, Institution institution, GroupType groupType) {
+        if (groupType == null) {
             return;
         }
         if (groupType == GroupType.BASIC) {
-            String level = institution.getLevel() == null ? "" : institution.getLevel().trim();
+            String level = resolveInstitutionLevelLabel(institutionLevelCode, institution);
             if (level.startsWith("三级")) {
                 throw new IllegalArgumentException("三级医疗机构不可选择基层组，请选择综合组或进阶组");
             }
         }
+    }
+
+    private String resolveInstitutionLevelLabel(String institutionLevelCode, Institution institution) {
+        if (institutionLevelCode != null && !institutionLevelCode.trim().isEmpty()) {
+            String label = labelOfType(REGISTRATION_INSTITUTION_LEVEL_TYPE, institutionLevelCode);
+            return label != null ? label.trim() : institutionLevelCode.trim();
+        }
+        if (institution != null && institution.getLevel() != null) {
+            return institution.getLevel().trim();
+        }
+        return "";
+    }
+
+    private String labelOfType(String type, String code) {
+        if (code == null || code.trim().isEmpty()) {
+            return null;
+        }
+        DictionaryItem item = dictionaryItemRepository.findByTypeAndCode(type, code);
+        if (item != null && Boolean.TRUE.equals(item.getActive())) {
+            return item.getLabel();
+        }
+        return code;
     }
 
     private String labelOf(String code) {

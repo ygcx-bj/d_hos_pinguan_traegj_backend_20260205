@@ -61,6 +61,8 @@ public class RegistrationDraftCompatService {
                 .projectLeaderName(draft.getProjectLeaderName())
                 .projectLeaderPhone(draft.getProjectLeaderPhone())
                 .projectLeaderTitle(draft.getProjectLeaderTitle())
+                .institutionLevelCode(draft.getInstitutionLevelCode())
+                .hospitalTypeCode(draft.getHospitalTypeCode())
                 .build();
     }
 
@@ -73,6 +75,7 @@ public class RegistrationDraftCompatService {
                         .name(m.getName())
                         .title(m.getTitle())
                         .department(m.getDepartment())
+                        .sortOrder(m.getSortOrder())
                         .build())
                 .collect(Collectors.toList());
     }

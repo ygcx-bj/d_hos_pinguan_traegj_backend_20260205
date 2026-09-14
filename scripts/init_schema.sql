@@ -101,10 +101,11 @@ CREATE TABLE `registrations` (
 CREATE TABLE `registration_members` (
   `id`              BIGINT      NOT NULL AUTO_INCREMENT,
   `registration_id` BIGINT      NOT NULL,
-  `role`            VARCHAR(32) NOT NULL COMMENT 'PARTICIPANT|MENTOR',
+  `role`            VARCHAR(32) NOT NULL COMMENT 'LEADER|PARTICIPANT|MENTOR',
   `name`            VARCHAR(64) NOT NULL,
   `title`           VARCHAR(64) NOT NULL,
   `department`      VARCHAR(64),
+  `sort_order`      INT         NULL COMMENT '参与人员排序，仅 PARTICIPANT 使用',
   PRIMARY KEY (`id`),
   KEY `idx_registration_id` (`registration_id`),
   CONSTRAINT `fk_member_registration` FOREIGN KEY (`registration_id`) REFERENCES `registrations` (`id`)

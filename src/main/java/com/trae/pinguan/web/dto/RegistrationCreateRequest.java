@@ -28,4 +28,19 @@ public class RegistrationCreateRequest {
     @NotNull(message = "组别不能为空")
     @Schema(description = "组别", example = "GENERAL", required = true)
     private GroupType groupType;
+
+    @Schema(description = "项目负责人姓名")
+    private String projectLeaderName;
+
+    @Schema(description = "项目负责人联系电话")
+    private String projectLeaderPhone;
+
+    @Schema(description = "项目负责人职务/职称")
+    private String projectLeaderTitle;
+
+    @Schema(description = "机构等级字典code（registration_institution_level）")
+    private String institutionLevelCode;
+
+    @Schema(description = "医院类型字典code（hospital_type）")
+    private String hospitalTypeCode;
 }

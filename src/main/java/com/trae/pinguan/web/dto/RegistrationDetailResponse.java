@@ -44,4 +44,10 @@ public class RegistrationDetailResponse {
 
     @Schema(description = "缴费回执列表")
     private List<MaterialFile> paymentProofs;
+
+    @Schema(description = "报名时自选的机构等级（registration_institution_level 字典 label）")
+    private String institutionLevelLabel;
+
+    @Schema(description = "报名时自选的医院类型（hospital_type 字典 label）")
+    private String hospitalTypeLabel;
 }

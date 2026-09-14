@@ -41,4 +41,8 @@ public class RegistrationMember {
 
     @Column(length = 64)
     private String department;
+
+    /** 参与人员排序（仅 PARTICIPANT 使用） */
+    @Column(name = "sort_order")
+    private Integer sortOrder;
 }

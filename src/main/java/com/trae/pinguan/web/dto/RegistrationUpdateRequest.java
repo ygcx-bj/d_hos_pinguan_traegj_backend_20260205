@@ -26,4 +26,10 @@ public class RegistrationUpdateRequest {
 
     @Schema(description = "项目负责人职务/职称")
     private String projectLeaderTitle;
+
+    @Schema(description = "机构等级字典code（registration_institution_level）")
+    private String institutionLevelCode;
+
+    @Schema(description = "医院类型字典code（hospital_type）")
+    private String hospitalTypeCode;
 }

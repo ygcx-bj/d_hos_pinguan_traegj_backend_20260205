@@ -80,15 +80,23 @@ public class Registration {
     @Column(name = "final_score_form", length = 10)
     private String finalScoreForm;
 
-    /** 项目负责人姓名 */
+    /** 第一步基本信息：项目负责人姓名（非成员表圈长 LEADER） */
     @Column(name = "project_leader_name", length = 60)
     private String projectLeaderName;
 
-    /** 项目负责人联系电话 */
+    /** 第一步基本信息：项目负责人电话 */
     @Column(name = "project_leader_phone", length = 20)
     private String projectLeaderPhone;
 
-    /** 项目负责人职务/职称 */
+    /** 第一步基本信息：项目负责人职称 */
     @Column(name = "project_leader_title", length = 60)
     private String projectLeaderTitle;
+
+    /** 用户自选的机构等级（字典 registration_institution_level 的 code） */
+    @Column(name = "institution_level_code", length = 64)
+    private String institutionLevelCode;
+
+    /** 医院类型（字典 hospital_type 的 code） */
+    @Column(name = "hospital_type_code", length = 64)
+    private String hospitalTypeCode;
 }

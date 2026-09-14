@@ -36,6 +36,22 @@ public class DataSourceInitializer implements ApplicationRunner {
         ensureUtf8mb4Columns();
         ensureReviewerIntegrityNoticesTable();
         migrateHistoryNoticesToMultiKey();
+        ensureCompetitionNoticeFilesTable();
+        ensureSharedNoticeFilesTable();
+        ensureColumn("registration_members", "sort_order", "INT NULL COMMENT '参与人员排序'");
+        ensureColumn("registration_draft_members", "sort_order", "INT NULL COMMENT '参与人员排序'");
+        ensureColumn("registration_drafts", "project_leader_name", "VARCHAR(60) NULL COMMENT '项目负责人姓名'");
+        ensureColumn("registration_drafts", "project_leader_phone", "VARCHAR(20) NULL COMMENT '项目负责人电话'");
+        ensureColumn("registration_drafts", "project_leader_title", "VARCHAR(60) NULL COMMENT '项目负责人职称'");
+        ensureColumn("registration_drafts", "institution_level_code", "VARCHAR(64) NULL COMMENT '机构等级字典code'");
+        ensureColumn("registration_drafts", "hospital_type_code", "VARCHAR(64) NULL COMMENT '医院类型字典code'");
+        ensureColumn("registrations", "project_leader_name", "VARCHAR(60) NULL COMMENT '项目负责人姓名'");
+        ensureColumn("registrations", "project_leader_phone", "VARCHAR(20) NULL COMMENT '项目负责人电话'");
+        ensureColumn("registrations", "project_leader_title", "VARCHAR(60) NULL COMMENT '项目负责人职称'");
+        ensureColumn("registrations", "institution_level_code", "VARCHAR(64) NULL COMMENT '机构等级字典code'");
+        ensureColumn("registrations", "hospital_type_code", "VARCHAR(64) NULL COMMENT '医院类型字典code'");
+        ensureHospitalTypeDictionary();
+        ensureRegistrationInstitutionLevelDictionary();
     }
 
     private void ensureColumn(String tableName, String columnName, String definition) {
@@ -116,6 +132,32 @@ public class DataSourceInitializer implements ApplicationRunner {
         }
     }
 
+    private void ensureCompetitionNoticeFilesTable() {
+        jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS competition_notice_files (" +
+                "id BIGINT NOT NULL AUTO_INCREMENT," +
+                "competition_id BIGINT NOT NULL," +
+                "title VARCHAR(256) NOT NULL," +
+                "file_name VARCHAR(256) NOT NULL," +
+                "file_url VARCHAR(512) NOT NULL," +
+                "sort_order INT NOT NULL DEFAULT 0," +
+                "uploaded_at DATETIME(6) NOT NULL," +
+                "PRIMARY KEY (id)," +
+                "INDEX idx_competition_notice_files_competition (competition_id)" +
+                ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+    }
+
+    private void ensureSharedNoticeFilesTable() {
+        jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS shared_notice_files (" +
+                "id BIGINT NOT NULL AUTO_INCREMENT," +
+                "title VARCHAR(256) NOT NULL," +
+                "file_name VARCHAR(256) NOT NULL," +
+                "file_url VARCHAR(512) NOT NULL," +
+                "sort_order INT NOT NULL DEFAULT 0," +
+                "uploaded_at DATETIME(6) NOT NULL," +
+                "PRIMARY KEY (id)" +
+                ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+    }
+
     private void ensureReviewerInstitutionChangesTable() {
         jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS reviewer_institution_changes (" +
                 "id BIGINT NOT NULL AUTO_INCREMENT," +
@@ -153,6 +195,40 @@ public class DataSourceInitializer implements ApplicationRunner {
                 "INDEX idx_project_feedback_stage_published (stage, published)," +
                 "CONSTRAINT fk_project_feedback_registration FOREIGN KEY (registration_id) REFERENCES registrations(id)" +
                 ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+    }
+
+    private void ensureRegistrationInstitutionLevelDictionary() {
+        String[][] items = {
+                {"三甲", "三级甲等"},
+                {"三乙", "三级乙等"},
+                {"三丙", "三级丙等"},
+                {"二甲", "二级甲等"},
+                {"二乙", "二级乙等"},
+                {"一甲", "一级甲等"},
+                {"一乙", "一级乙等"},
+                {"未分级", "未分级"}
+        };
+        for (String[] item : items) {
+            jdbcTemplate.update(
+                    "INSERT IGNORE INTO dictionary_items (type, code, label, active, created_at) VALUES (?,?,?,1,NOW())",
+                    "registration_institution_level", item[0], item[1]);
+        }
+    }
+
+    private void ensureHospitalTypeDictionary() {
+        String[][] items = {
+                {"comprehensive", "综合医院"},
+                {"specialist", "专科医院"},
+                {"maternal_child", "妇幼保健机构"},
+                {"tcm", "中医医院/中西医结合医院"},
+                {"primary", "基层医疗卫生机构"},
+                {"other", "其他"}
+        };
+        for (String[] item : items) {
+            jdbcTemplate.update(
+                    "INSERT IGNORE INTO dictionary_items (type, code, label, active, created_at) VALUES (?,?,?,1,NOW())",
+                    "hospital_type", item[0], item[1]);
+        }
     }
 
     private void ensureRecuseReasonDictionary() {

@@ -15,6 +15,16 @@ public interface RegistrationRepository extends JpaRepository<Registration, Long
     List<Registration> findByCompetitionId(Long competitionId);
     long countByCompetitionId(Long competitionId);
 
+    /**
+     * 某赛事在同届编号段（year*10000 .. year*10000+9999）内已使用的最大 4 位序号。
+     * 无记录时返回 0，下一号即为 0001。
+     */
+    @Query("SELECT COALESCE(MAX(r.id - :yearBase), 0) FROM Registration r " +
+            "WHERE r.competition.id = :competitionId " +
+            "AND r.id >= :yearBase AND r.id < :yearBase + 10000")
+    long findMaxSequenceForCompetitionAndYear(@Param("competitionId") Long competitionId,
+                                              @Param("yearBase") long yearBase);
+
     /** 判断该赛事下是否已有任何已分组记录（group_code 非空） */
     @Query("SELECT COUNT(r) > 0 FROM Registration r WHERE r.competition.id = :competitionId AND r.groupCode IS NOT NULL AND r.groupCode <> ''")
     boolean existsGroupedByCompetitionId(@Param("competitionId") Long competitionId);
@@ -59,7 +69,7 @@ public interface RegistrationRepository extends JpaRepository<Registration, Long
     List<Registration> findAllWithFinalSessionByCompetitionId(@Param("competitionId") Long competitionId);
 
     @Query(value = "select new com.trae.pinguan.web.dto.RegistrationFilterItem(" +
-            "r.id, r.projectName, i.name, i.level, r.groupType, r.groupCode, r.status, r.submittedAt, " +
+            "r.id, r.projectName, i.name, r.institutionLevelCode, r.hospitalTypeCode, r.groupType, r.groupCode, r.status, r.submittedAt, " +
             "(select a.subjectTypeCode from ActivityInfo a where a.registration = r), " +
             "(select a.methodCode from ActivityInfo a where a.registration = r), " +
             "'', '', ap.name) " +

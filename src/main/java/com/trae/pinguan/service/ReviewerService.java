@@ -25,7 +25,10 @@ import com.trae.pinguan.web.dto.ReviewerUpsertRequest;
 import java.io.InputStream;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -391,6 +394,38 @@ public class ReviewerService {
         List<UserAccount> reviewers = userAccountRepository.findByRoleWithInstitution(RoleType.REVIEWER);
         Map<Long, ReviewerProfile> profileMap = reviewerProfileRepository.findAll().stream()
                 .collect(Collectors.toMap(ReviewerProfile::getUserId, p -> p, (a, b) -> a));
+        return buildIdCardEntries(reviewers, profileMap);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Object[]> listIdCardEntriesForStage(Long competitionId, ReviewStage stage) {
+        if (competitionId == null || stage == null) {
+            return Collections.emptyList();
+        }
+        if (stage != ReviewStage.BOOK && stage != ReviewStage.INTERVIEW) {
+            throw new IllegalArgumentException("stage 仅支持 BOOK 或 INTERVIEW");
+        }
+        List<Long> ids = buildStageExportRows(competitionId, stage).stream()
+                .map(ReviewerExportRow::getUserId)
+                .collect(Collectors.toList());
+        return listIdCardEntriesByIds(ids);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Object[]> listIdCardEntriesByIds(List<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return Collections.emptyList();
+        }
+        Set<Long> idSet = new HashSet<>(ids);
+        List<UserAccount> reviewers = userAccountRepository.findByRoleWithInstitution(RoleType.REVIEWER).stream()
+                .filter(u -> idSet.contains(u.getId()))
+                .collect(Collectors.toList());
+        Map<Long, ReviewerProfile> profileMap = reviewerProfileRepository.findAllById(ids).stream()
+                .collect(Collectors.toMap(ReviewerProfile::getUserId, p -> p, (a, b) -> a));
+        return buildIdCardEntries(reviewers, profileMap);
+    }
+
+    private List<Object[]> buildIdCardEntries(List<UserAccount> reviewers, Map<Long, ReviewerProfile> profileMap) {
         List<Object[]> result = new ArrayList<>();
         for (UserAccount u : reviewers) {
             ReviewerProfile p = profileMap.get(u.getId());

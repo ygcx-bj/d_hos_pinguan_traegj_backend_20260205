@@ -2,6 +2,7 @@ package com.trae.pinguan.web;
 
 import com.trae.pinguan.domain.entity.Registration;
 import com.trae.pinguan.domain.enums.RoleType;
+import com.trae.pinguan.service.RegistrationExportService;
 import com.trae.pinguan.service.RegistrationService;
 import com.trae.pinguan.web.dto.ApiResponse;
 import com.trae.pinguan.web.dto.AutoGroupRequest;
@@ -13,8 +14,11 @@ import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import com.trae.pinguan.web.dto.PageResult;
+import java.util.Arrays;
 import java.util.List;
+import java.util.stream.Collectors;
 import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
 import javax.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
@@ -26,6 +30,7 @@ import org.springframework.web.bind.annotation.*;
 @SecurityRequirement(name = "BearerAuth")
 public class AdminRegistrationController {
     private final RegistrationService registrationService;
+    private final RegistrationExportService registrationExportService;
 
     @PostMapping("/batch-classify")
     @Operation(summary = "后台批量分类")
@@ -86,16 +91,55 @@ public class AdminRegistrationController {
         return ApiResponse.ok(result);
     }
 
+    @GetMapping("/export/summaries")
+    @Operation(summary = "批量导出项目摘要 Excel",
+            description = "默认导出当前赛事全部正式报名；传 ids 则仅导出指定项目编号")
+    public void exportSummaries(@RequestParam Long competitionId,
+                                @RequestParam(required = false) String ids,
+                                HttpServletRequest request,
+                                HttpServletResponse response) throws java.io.IOException {
+        requireCommitteeOrOps(request);
+        registrationExportService.exportProjectSummaries(
+                competitionId, parseRegistrationIds(ids), response);
+    }
+
+    @GetMapping("/export/activity-details")
+    @Operation(summary = "批量导出报名活动信息 Excel",
+            description = "默认导出当前赛事全部正式报名；传 ids 则仅导出指定项目编号")
+    public void exportActivityDetails(@RequestParam Long competitionId,
+                                      @RequestParam(required = false) String ids,
+                                      HttpServletRequest request,
+                                      HttpServletResponse response) throws java.io.IOException {
+        requireCommitteeOrOps(request);
+        registrationExportService.exportActivityDetails(
+                competitionId, parseRegistrationIds(ids), response);
+    }
+
+    private void requireCommitteeOrOps(HttpServletRequest request) {
+        String role = (String) request.getAttribute("role");
+        if (!RoleType.OPS.name().equals(role) && !RoleType.COMMITTEE_ADMIN.name().equals(role)) {
+            throw new IllegalArgumentException("无权限");
+        }
+    }
+
+    private List<Long> parseRegistrationIds(String ids) {
+        if (ids == null || ids.trim().isEmpty()) {
+            return null;
+        }
+        return Arrays.stream(ids.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .map(Long::valueOf)
+                .collect(Collectors.toList());
+    }
+
     @DeleteMapping("/{id}")
     @Operation(summary = "删除报名（OPS或委员会管理员）", description = "级联删除报名及所有关联数据")
     public ApiResponse<String> deleteRegistration(
             @Parameter(description = "报名ID", required = true) @PathVariable Long id,
             HttpServletRequest request) {
-        String role = (String) request.getAttribute("role");
-        if (!RoleType.OPS.name().equals(role) && !RoleType.COMMITTEE_ADMIN.name().equals(role)) {
-            return ApiResponse.fail("无权限");
-        }
         try {
+            requireCommitteeOrOps(request);
             registrationService.deleteRegistration(id);
             return ApiResponse.ok("报名已删除");
         } catch (IllegalArgumentException e) {
