@@ -50,4 +50,7 @@ public class RegistrationDetailResponse {
 
     @Schema(description = "报名时自选的医院类型（hospital_type 字典 label）")
     private String hospitalTypeLabel;
+
+    @Schema(description = "报名人姓名")
+    private String applicantName;
 }

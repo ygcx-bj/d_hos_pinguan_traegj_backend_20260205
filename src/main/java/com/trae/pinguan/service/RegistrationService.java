@@ -342,6 +342,7 @@ public class RegistrationService {
                 .institutionLevelLabel(resolveInstitutionLevelLabel(
                         registration.getInstitutionLevelCode(), registration.getInstitution()))
                 .hospitalTypeLabel(resolveHospitalTypeLabel(registration.getHospitalTypeCode()))
+                .applicantName(registration.getApplicant() != null ? registration.getApplicant().getName() : null)
                 .members(members)
                 .activityInfo(activityDetail)
                 .projectSummary(summary)
@@ -488,6 +489,14 @@ public class RegistrationService {
             return pageResult;
         }
 
+        List<Long> registrationIds = items.stream()
+                .map(RegistrationFilterItem::getRegistrationId)
+                .collect(Collectors.toList());
+
+        Map<Long, Registration> registrationMap = registrationRepository.findByIdInWithInstitution(registrationIds)
+                .stream()
+                .collect(Collectors.toMap(Registration::getId, r -> r, (a, b) -> a));
+
         // 批量查询字典label（1次DB，替代原来每条N次）
         java.util.Set<String> codes = new java.util.HashSet<>();
         for (RegistrationFilterItem item : items) {
@@ -506,14 +515,13 @@ public class RegistrationService {
             if (item.getSubjectTypeCode() != null) {
                 item.setSubjectTypeLabel(labelMap.getOrDefault(item.getSubjectTypeCode(), item.getSubjectTypeCode()));
             }
-            item.setInstitutionLevel(resolveInstitutionLevelLabel(item.getInstitutionLevelCode(), null));
+            Registration reg = registrationMap.get(item.getRegistrationId());
+            Institution institution = reg != null ? reg.getInstitution() : null;
+            item.setInstitutionLevel(resolveInstitutionLevelLabel(item.getInstitutionLevelCode(), institution));
             item.setHospitalType(resolveHospitalTypeLabel(item.getHospitalTypeCode()));
         }
 
         // 批量查询材料文件
-        List<Long> registrationIds = items.stream()
-                .map(RegistrationFilterItem::getRegistrationId)
-                .collect(Collectors.toList());
 
         if (!registrationIds.isEmpty()) {
             // 查询所有材料文件并按 registration_id 分组（用registrationId避免触发懒加载）

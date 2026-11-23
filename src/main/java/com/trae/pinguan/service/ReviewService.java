@@ -83,13 +83,6 @@ public class ReviewService {
         if (duplicated) {
             throw new IllegalArgumentException("同一评委不得重复审同一项目");
         }
-        int maxLoad = systemSettingRepository.findBySettingKey("reviewerMaxLoad")
-                .map(setting -> Integer.parseInt(setting.getSettingValue()))
-                .orElse(20);
-        long currentLoad = reviewTaskRepository.findByReviewerId(reviewer.getId()).size();
-        if (currentLoad >= maxLoad) {
-            throw new IllegalArgumentException("评审负荷已满");
-        }
         LocalDateTime now = LocalDateTime.now();
         ReviewTask task = ReviewTask.builder()
                 .registration(registration)
@@ -282,17 +275,9 @@ public class ReviewService {
     @Transactional
     public List<ReviewTask> autoAssign(ReviewAutoAssignRequest request) {
         int perRegistration = request.getReviewersPerRegistration() == null ? 1 : request.getReviewersPerRegistration();
-        int maxLoad = systemSettingRepository.findBySettingKey("reviewerMaxLoad")
-                .map(setting -> Integer.parseInt(setting.getSettingValue()))
-                .orElse(20);
 
         List<Registration> registrations = registrationRepository.findByCompetitionId(request.getCompetitionId());
         List<UserAccount> reviewers = userAccountRepository.findByRoleWithInstitution(com.trae.pinguan.domain.enums.RoleType.REVIEWER);
-
-        Map<Long, Integer> reviewerLoad = new HashMap<>();
-        for (UserAccount reviewer : reviewers) {
-            reviewerLoad.put(reviewer.getId(), reviewTaskRepository.findByReviewerId(reviewer.getId()).size());
-        }
 
         List<ReviewTask> created = new ArrayList<>();
         int reviewerIndex = 0;
@@ -315,7 +300,7 @@ public class ReviewService {
             }
             for (int i = 0; i < perRegistration; i++) {
                 UserAccount selected = selectReviewer(reviewers, registration, request.getStage(),
-                        assignedReviewerIds, assignedBackgrounds, reviewerLoad, maxLoad, reviewerIndex, perRegistration);
+                        assignedReviewerIds, assignedBackgrounds, reviewerIndex, perRegistration);
                 if (selected == null) {
                     break;
                 }
@@ -327,7 +312,6 @@ public class ReviewService {
                         .createdAt(LocalDateTime.now())
                         .build();
                 created.add(reviewTaskRepository.save(task));
-                reviewerLoad.put(selected.getId(), reviewerLoad.get(selected.getId()) + 1);
                 assignedReviewerIds.add(selected.getId());
                 if (selected.getExpertBackground() != null) {
                     assignedBackgrounds.add(selected.getExpertBackground());
@@ -343,8 +327,6 @@ public class ReviewService {
                                        ReviewStage stage,
                                        Set<Long> assignedReviewerIds,
                                        Set<String> assignedBackgrounds,
-                                       Map<Long, Integer> reviewerLoad,
-                                       int maxLoad,
                                        int startIndex,
                                        int perRegistration) {
         if (reviewers.isEmpty()) {
@@ -353,13 +335,13 @@ public class ReviewService {
         String requiredGroup = resolveGroupCode(registration);
         boolean preferDifferentBackground = perRegistration > 1 && assignedBackgrounds.size() == 1;
         UserAccount selected = selectReviewerInternal(reviewers, registration, stage, assignedReviewerIds,
-                assignedBackgrounds, reviewerLoad, maxLoad, startIndex, requiredGroup, preferDifferentBackground);
+                assignedBackgrounds, startIndex, requiredGroup, preferDifferentBackground);
         if (selected != null) {
             return selected;
         }
         if (preferDifferentBackground) {
             return selectReviewerInternal(reviewers, registration, stage, assignedReviewerIds,
-                    assignedBackgrounds, reviewerLoad, maxLoad, startIndex, requiredGroup, false);
+                    assignedBackgrounds, startIndex, requiredGroup, false);
         }
         return null;
     }
@@ -369,8 +351,6 @@ public class ReviewService {
                                                ReviewStage stage,
                                                Set<Long> assignedReviewerIds,
                                                Set<String> assignedBackgrounds,
-                                               Map<Long, Integer> reviewerLoad,
-                                               int maxLoad,
                                                int startIndex,
                                                String requiredGroup,
                                                boolean requireDifferentBackground) {
@@ -399,10 +379,6 @@ public class ReviewService {
                 if (assignedBackgrounds.contains(reviewer.getExpertBackground())) {
                     continue;
                 }
-            }
-            int load = reviewerLoad.getOrDefault(reviewer.getId(), 0);
-            if (load >= maxLoad) {
-                continue;
             }
             return reviewer;
         }
