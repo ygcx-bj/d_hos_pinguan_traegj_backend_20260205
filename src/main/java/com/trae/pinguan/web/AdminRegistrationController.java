@@ -55,6 +55,8 @@ public class AdminRegistrationController {
                                                                   @RequestParam(required = false) String methodCode,
                                                                   @RequestParam(required = false) String subjectTypeCode,
                                                                   @RequestParam(required = false) Boolean hasPaymentProof,
+                                                                  @Parameter(description = "true 时只返回有效报名，排除草稿和已退回项目（分组、分配专家时使用）")
+                                                                  @RequestParam(defaultValue = "false") boolean effectiveOnly,
                                                                   @RequestParam(defaultValue = "1") int page,
                                                                   @RequestParam(defaultValue = "20") int size) {
         return ApiResponse.ok(PageResult.of(registrationService.filterRegistrations(
@@ -67,6 +69,7 @@ public class AdminRegistrationController {
                 methodCode,
                 subjectTypeCode,
                 hasPaymentProof,
+                effectiveOnly,
                 page,
                 size
         )));

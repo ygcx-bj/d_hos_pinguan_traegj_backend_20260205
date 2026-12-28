@@ -5,6 +5,7 @@ import com.trae.pinguan.domain.entity.Institution;
 import com.trae.pinguan.repository.ConstInitInstitutionRepository;
 import com.trae.pinguan.repository.InstitutionRepository;
 import com.trae.pinguan.util.RegionUtils;
+import com.trae.pinguan.web.dto.InstitutionSaveRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -18,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 import javax.persistence.criteria.Predicate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 /**
  * 常量机构库Service（用于注册搜索）
@@ -202,6 +204,80 @@ public class ConstInitInstitutionService {
         return constInitInstitutionRepository.findById(id).orElse(null);
     }
     
+    /**
+     * 机构目录维护（机构管理页）。新增的机构可直接用于注册搜索，内部编号自动生成。
+     */
+    @Transactional
+    public ConstInitInstitution create(InstitutionSaveRequest request) {
+        String uscc = request.getUscc().trim();
+        String name = request.getName().trim();
+        requireNotDuplicated(uscc, name, null);
+        return constInitInstitutionRepository.save(ConstInitInstitution.builder()
+                .code("INST_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12).toUpperCase())
+                .uscc(uscc)
+                .name(name)
+                .level(normalizeLevel(request.getLevel()))
+                .build());
+    }
+
+    /**
+     * 更新目录；机构若已被注册用户使用，同步更新 institutions 中的对应记录。
+     * 两张表的 ID 互不对应，只能按修改前的信用代码 + 名称匹配。
+     */
+    @Transactional
+    public ConstInitInstitution update(Long id, InstitutionSaveRequest request) {
+        ConstInitInstitution directory = require(id);
+        String uscc = request.getUscc().trim();
+        String name = request.getName().trim();
+        String level = normalizeLevel(request.getLevel());
+        requireNotDuplicated(uscc, name, id);
+
+        Institution active = institutionRepository
+                .findByUsccAndName(directory.getUscc(), directory.getName()).orElse(null);
+        if (active != null) {
+            institutionRepository.findByUsccAndName(uscc, name)
+                    .filter(other -> !other.getId().equals(active.getId()))
+                    .ifPresent(other -> {
+                        throw new IllegalArgumentException("已存在名称和统一社会信用代码相同的机构");
+                    });
+            active.setUscc(uscc);
+            active.setName(name);
+            active.setLevel(level);
+            institutionRepository.save(active);
+        }
+        directory.setUscc(uscc);
+        directory.setName(name);
+        directory.setLevel(level);
+        return constInitInstitutionRepository.save(directory);
+    }
+
+    @Transactional
+    public void delete(Long id) {
+        ConstInitInstitution directory = require(id);
+        if (institutionRepository.findByUsccAndName(directory.getUscc(), directory.getName()).isPresent()) {
+            throw new IllegalArgumentException("该机构已有用户使用，不能删除");
+        }
+        constInitInstitutionRepository.delete(directory);
+    }
+
+    private ConstInitInstitution require(Long id) {
+        return constInitInstitutionRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("机构不存在"));
+    }
+
+    /** 院区、分院会共用信用代码，因此以“名称 + 信用代码”判重，与表的唯一键 uk_name_uscc 一致 */
+    private void requireNotDuplicated(String uscc, String name, Long selfId) {
+        constInitInstitutionRepository.findByUsccAndName(uscc, name)
+                .filter(other -> !other.getId().equals(selfId))
+                .ifPresent(other -> {
+                    throw new IllegalArgumentException("已存在名称和统一社会信用代码相同的机构");
+                });
+    }
+
+    private static String normalizeLevel(String level) {
+        return level == null || level.trim().isEmpty() ? null : level.trim();
+    }
+
     /**
      * 激活机构：从 const_init_institutions 同步到 institutions
      * 用于用户注册时选择机构

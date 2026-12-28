@@ -131,12 +131,17 @@ public class RegistrationController {
 
     @GetMapping("/check-duplicate")
     @Operation(summary = "同机构相似项目检测",
-               description = "兼容旧参数 selfId：编辑草稿时传 draftId 即可。")
+               description = "selfId 为当前编辑的草稿 ID 或正式报名 ID（退回后重新提交），检测时排除自身。")
     public ApiResponse<List<java.util.Map<String, Object>>> checkDuplicate(
             @RequestParam Long competitionId,
             @RequestParam Long institutionId,
             @RequestParam String projectName,
             @RequestParam(required = false) Long selfId) {
+        // 退回后重提的是正式报名，按正式报名 ID 排除自身，规则与提交接口一致
+        if (selfId != null && !isDraftRoute(selfId, getCurrentUserId())) {
+            return ApiResponse.ok(registrationService.checkDuplicate(
+                    competitionId, institutionId, projectName, selfId));
+        }
         return ApiResponse.ok(registrationDraftService.checkDuplicate(
                 competitionId, institutionId, projectName, selfId));
     }

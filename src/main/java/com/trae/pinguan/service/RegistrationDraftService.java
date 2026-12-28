@@ -61,7 +61,6 @@ public class RegistrationDraftService {
     private static final String REPORT_DOC_TYPE = "REPORT_DOC";
     private static final String REPORT_PDF_TYPE = "REPORT_PDF";
     private static final String LEGACY_REPORT_TYPE = "REPORT";
-    private static final int MAX_PARTICIPANTS = 10;
     private static final String REGISTRATION_INSTITUTION_LEVEL_TYPE = "registration_institution_level";
 
     private final RegistrationDraftRepository draftRepository;
@@ -155,15 +154,7 @@ public class RegistrationDraftService {
     @Transactional
     public List<RegistrationDraftMember> upsertMembers(Long draftId, Long applicantId, MemberUpsertRequest request) {
         RegistrationDraft draft = requireOwnedDraft(draftId, applicantId);
-        if (request.getMembers().size() > 20) {
-            throw new IllegalArgumentException("人员数量超限");
-        }
-        long participantCount = request.getMembers().stream()
-                .filter(m -> m.getRole() == MemberRole.PARTICIPANT)
-                .count();
-        if (participantCount > MAX_PARTICIPANTS) {
-            throw new IllegalArgumentException("参与人员最多" + MAX_PARTICIPANTS + "人");
-        }
+        RegistrationService.validateSingleLeader(request);
         draftMemberRepository.deleteByDraftId(draftId);
         List<RegistrationDraftMember> members = request.getMembers().stream()
                 .map(item -> RegistrationDraftMember.builder()
@@ -264,7 +255,23 @@ public class RegistrationDraftService {
         registration = registrationRepository.save(registration);
         final Registration savedRegistration = registration;
 
-        for (RegistrationDraftMember dm : draftMemberRepository.findByDraftId(draftId)) {
+        List<RegistrationDraftMember> draftMembers = draftMemberRepository.findByDraftId(draftId);
+        // 项目负责人（圈长）以基本信息为准，仅沿用成员页补填的科室
+        memberRepository.save(RegistrationMember.builder()
+                .registration(savedRegistration)
+                .role(MemberRole.LEADER)
+                .name(draft.getProjectLeaderName())
+                .title(draft.getProjectLeaderTitle())
+                .department(draftMembers.stream()
+                        .filter(m -> m.getRole() == MemberRole.LEADER)
+                        .findFirst()
+                        .map(RegistrationDraftMember::getDepartment)
+                        .orElse(null))
+                .build());
+        for (RegistrationDraftMember dm : draftMembers) {
+            if (dm.getRole() == MemberRole.LEADER) {
+                continue;
+            }
             memberRepository.save(RegistrationMember.builder()
                     .registration(savedRegistration)
                     .role(dm.getRole())
@@ -297,7 +304,7 @@ public class RegistrationDraftService {
         draftSummaryRepository.findByDraftId(draftId).ifPresent(ds ->
                 summaryRepository.save(ProjectSummary.builder()
                         .registration(savedRegistration)
-                        .theme(ds.getTheme())
+                        .theme(savedRegistration.getProjectName())
                         .plan(ds.getPlan())
                         .problem(ds.getProblem())
                         .action(ds.getAction())
@@ -486,9 +493,7 @@ public class RegistrationDraftService {
         if (draft.getProjectLeaderName() == null || draft.getProjectLeaderName().trim().isEmpty()) {
             throw new IllegalArgumentException("请填写项目负责人姓名");
         }
-        if (draft.getProjectLeaderPhone() == null || draft.getProjectLeaderPhone().trim().isEmpty()) {
-            throw new IllegalArgumentException("请填写项目负责人电话");
-        }
+        RegistrationService.validateLeaderPhone(draft.getProjectLeaderPhone());
         if (draft.getProjectLeaderTitle() == null || draft.getProjectLeaderTitle().trim().isEmpty()) {
             throw new IllegalArgumentException("请填写项目负责人职称");
         }

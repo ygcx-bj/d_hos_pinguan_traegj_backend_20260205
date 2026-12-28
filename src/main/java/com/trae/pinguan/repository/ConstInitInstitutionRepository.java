@@ -18,6 +18,8 @@ public interface ConstInitInstitutionRepository extends JpaRepository<ConstInitI
     
     Optional<ConstInitInstitution> findByUscc(String uscc);
     
+    Optional<ConstInitInstitution> findByUsccAndName(String uscc, String name);
+    
     Optional<ConstInitInstitution> findByCode(String code);
     
     /**

@@ -79,6 +79,9 @@ public interface RegistrationRepository extends JpaRepository<Registration, Long
             "where r.competition.id = :competitionId " +
             "and r.status <> com.trae.pinguan.domain.enums.RegistrationStatus.DRAFT " +
             "and (:status is null or r.status = :status) " +
+            "and (:effectiveOnly = false or r.status in (" +
+            "com.trae.pinguan.domain.enums.RegistrationStatus.SUBMITTED, " +
+            "com.trae.pinguan.domain.enums.RegistrationStatus.APPROVED)) " +
             "and (:groupType is null or r.groupType = :groupType) " +
             "and (:groupCode is null or r.groupCode = :groupCode) " +
             "and (:projectName is null or r.projectName like concat('%', :projectName, '%')) " +
@@ -95,6 +98,9 @@ public interface RegistrationRepository extends JpaRepository<Registration, Long
             "where r.competition.id = :competitionId " +
             "and r.status <> com.trae.pinguan.domain.enums.RegistrationStatus.DRAFT " +
             "and (:status is null or r.status = :status) " +
+            "and (:effectiveOnly = false or r.status in (" +
+            "com.trae.pinguan.domain.enums.RegistrationStatus.SUBMITTED, " +
+            "com.trae.pinguan.domain.enums.RegistrationStatus.APPROVED)) " +
             "and (:groupType is null or r.groupType = :groupType) " +
             "and (:groupCode is null or r.groupCode = :groupCode) " +
             "and (:projectName is null or r.projectName like concat('%', :projectName, '%')) " +
@@ -113,5 +119,6 @@ public interface RegistrationRepository extends JpaRepository<Registration, Long
                                                      @Param("methodCode") String methodCode,
                                                      @Param("subjectTypeCode") String subjectTypeCode,
                                                      @Param("hasPaymentProof") Boolean hasPaymentProof,
+                                                     @Param("effectiveOnly") boolean effectiveOnly,
                                                      Pageable pageable);
 }

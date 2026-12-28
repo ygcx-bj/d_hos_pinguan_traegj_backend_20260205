@@ -77,7 +77,6 @@ public class RegistrationService {
     private static final String REPORT_DOC_TYPE = "REPORT_DOC";
     private static final String REPORT_PDF_TYPE = "REPORT_PDF";
     private static final String LEGACY_REPORT_TYPE = "REPORT";
-    private static final int MAX_PARTICIPANTS = 10;
     private static final String REGISTRATION_INSTITUTION_LEVEL_TYPE = "registration_institution_level";
     private static final String HOSPITAL_TYPE = "hospital_type";
 
@@ -131,15 +130,7 @@ public class RegistrationService {
     public List<RegistrationMember> upsertMembers(MemberUpsertRequest request) {
         Registration registration = registrationRepository.findById(request.getRegistrationId())
                 .orElseThrow(() -> new IllegalArgumentException("报名不存在"));
-        if (request.getMembers().size() > 20) {
-            throw new IllegalArgumentException("人员数量超限");
-        }
-        long participantCount = request.getMembers().stream()
-                .filter(m -> m.getRole() == MemberRole.PARTICIPANT)
-                .count();
-        if (participantCount > MAX_PARTICIPANTS) {
-            throw new IllegalArgumentException("参与人员最多" + MAX_PARTICIPANTS + "人");
-        }
+        validateSingleLeader(request);
         List<RegistrationMember> existing = memberRepository.findByRegistrationId(registration.getId());
         memberRepository.deleteAll(existing);
         List<RegistrationMember> members = request.getMembers().stream()
@@ -216,6 +207,7 @@ public class RegistrationService {
         validateProjectLeader(registration);
         validateInstitutionLevelAndHospitalType(registration);
         validateRequiredMaterialsBeforeSubmit(registrationId);
+        syncLeaderAndSummaryTheme(registration);
 
         registration.setStatus(RegistrationStatus.SUBMITTED);
         registration.setSubmittedAt(LocalDateTime.now());
@@ -462,6 +454,7 @@ public class RegistrationService {
                                                             String methodCode,
                                                             String subjectTypeCode,
                                                             Boolean hasPaymentProof,
+                                                            boolean effectiveOnly,
                                                             int page,
                                                             int size) {
         String groupCodeValue = groupCode == null || groupCode.trim().isEmpty() ? null : groupCode.trim();
@@ -482,6 +475,7 @@ public class RegistrationService {
                 methodCodeValue,
                 subjectTypeCodeValue,
                 hasPaymentProof,
+                effectiveOnly,
                 pageable
         );
         List<RegistrationFilterItem> items = pageResult.getContent();
@@ -568,6 +562,10 @@ public class RegistrationService {
         Competition competition = registrations.get(0).getCompetition();
         String newGroupCode = request.getGroupCode();
         for (Registration registration : registrations) {
+            if (!registration.getStatus().isEffective()) {
+                throw new IllegalArgumentException(
+                        "项目 [" + registration.getProjectName() + "] 未提交或已退回，不能分组");
+            }
             String expectedPrefix = groupTypeToPrefix(registration.getGroupType(), competition);
             if (!newGroupCode.startsWith(expectedPrefix)) {
                 throw new IllegalArgumentException(
@@ -646,6 +644,10 @@ public class RegistrationService {
         List<Registration> registrations = request.getStatus() == null
                 ? registrationRepository.findByCompetitionId(request.getCompetitionId())
                 : registrationRepository.findByCompetitionIdAndStatus(request.getCompetitionId(), request.getStatus());
+        // 草稿和退回未重提的项目不参与分组
+        registrations = registrations.stream()
+                .filter(r -> r.getStatus().isEffective())
+                .collect(Collectors.toList());
 
         if (request.getGroupType() != null) {
             registrations = registrations.stream()
@@ -725,12 +727,48 @@ public class RegistrationService {
         if (registration.getProjectLeaderName() == null || registration.getProjectLeaderName().trim().isEmpty()) {
             throw new IllegalArgumentException("请填写项目负责人姓名");
         }
-        if (registration.getProjectLeaderPhone() == null || registration.getProjectLeaderPhone().trim().isEmpty()) {
-            throw new IllegalArgumentException("请填写项目负责人电话");
-        }
+        validateLeaderPhone(registration.getProjectLeaderPhone());
         if (registration.getProjectLeaderTitle() == null || registration.getProjectLeaderTitle().trim().isEmpty()) {
             throw new IllegalArgumentException("请填写项目负责人职称");
         }
+    }
+
+    static void validateLeaderPhone(String phone) {
+        if (phone == null || phone.trim().isEmpty()) {
+            throw new IllegalArgumentException("请填写项目负责人电话");
+        }
+        if (!phone.matches("[0-9]{11}")) {
+            throw new IllegalArgumentException("项目负责人电话须为11位数字");
+        }
+    }
+
+    static void validateSingleLeader(MemberUpsertRequest request) {
+        long leaderCount = request.getMembers().stream()
+                .filter(m -> m.getRole() == MemberRole.LEADER)
+                .count();
+        if (leaderCount > 1) {
+            throw new IllegalArgumentException("项目负责人（圈长）只能有1人");
+        }
+    }
+
+    /** 以基本信息为准，同步成员表中的项目负责人（圈长）和摘要中的项目名称；科室沿用已填内容。 */
+    private void syncLeaderAndSummaryTheme(Registration registration) {
+        List<RegistrationMember> leaders = memberRepository.findByRegistrationId(registration.getId()).stream()
+                .filter(m -> m.getRole() == MemberRole.LEADER)
+                .collect(Collectors.toList());
+        RegistrationMember leader = leaders.isEmpty()
+                ? RegistrationMember.builder().registration(registration).role(MemberRole.LEADER).build()
+                : leaders.get(0);
+        leader.setName(registration.getProjectLeaderName());
+        leader.setTitle(registration.getProjectLeaderTitle());
+        memberRepository.save(leader);
+        if (leaders.size() > 1) {
+            memberRepository.deleteAll(leaders.subList(1, leaders.size()));
+        }
+        summaryRepository.findByRegistrationId(registration.getId()).ifPresent(summary -> {
+            summary.setTheme(registration.getProjectName());
+            summaryRepository.save(summary);
+        });
     }
 
     private void validateRequiredMaterialsBeforeSubmit(Long registrationId) {
