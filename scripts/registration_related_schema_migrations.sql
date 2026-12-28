@@ -49,7 +49,7 @@ INSERT IGNORE INTO dictionary_items (type, code, label, active, created_at) VALU
 ('hospital_type', 'specialist', '专科医院', 1, NOW()),
 ('hospital_type', 'maternal_child', '妇幼保健机构', 1, NOW()),
 ('hospital_type', 'tcm', '中医医院/中西医结合医院', 1, NOW()),
-('hospital_type', 'primary', '基层医疗卫生机构', 1, NOW()),
+('hospital_type', 'primary', '基层医疗卫生机构（社区卫生服务中心、卫生院等）', 1, NOW()),
 ('hospital_type', 'other', '其他', 1, NOW());
 
 -- 报名机构等级字典（与机构档案 institution_level 独立，字典配置页类型：registration_institution_level）

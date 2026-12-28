@@ -33,7 +33,7 @@ DICT_ROWS = [
     ('hospital_type', 'specialist', '专科医院'),
     ('hospital_type', 'maternal_child', '妇幼保健机构'),
     ('hospital_type', 'tcm', '中医医院/中西医结合医院'),
-    ('hospital_type', 'primary', '基层医疗卫生机构'),
+    ('hospital_type', 'primary', '基层医疗卫生机构（社区卫生服务中心、卫生院等）'),
     ('hospital_type', 'other', '其他'),
     ('registration_institution_level', '三甲', '三级甲等'),
     ('registration_institution_level', '三乙', '三级乙等'),

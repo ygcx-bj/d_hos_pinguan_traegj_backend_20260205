@@ -221,7 +221,7 @@ public class DataSourceInitializer implements ApplicationRunner {
                 {"specialist", "专科医院"},
                 {"maternal_child", "妇幼保健机构"},
                 {"tcm", "中医医院/中西医结合医院"},
-                {"primary", "基层医疗卫生机构"},
+                {"primary", "基层医疗卫生机构（社区卫生服务中心、卫生院等）"},
                 {"other", "其他"}
         };
         for (String[] item : items) {
@@ -229,6 +229,10 @@ public class DataSourceInitializer implements ApplicationRunner {
                     "INSERT IGNORE INTO dictionary_items (type, code, label, active, created_at) VALUES (?,?,?,1,NOW())",
                     "hospital_type", item[0], item[1]);
         }
+        jdbcTemplate.update(
+                "UPDATE dictionary_items SET label=? WHERE type='hospital_type' AND code='primary' AND label=?",
+                "基层医疗卫生机构（社区卫生服务中心、卫生院等）",
+                "基层医疗卫生机构");
     }
 
     private void ensureRecuseReasonDictionary() {
