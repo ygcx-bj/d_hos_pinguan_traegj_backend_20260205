@@ -182,11 +182,8 @@ public class FinalService {
         UserAccount reviewer = userAccountRepository.findById(reviewerId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "评委不存在"));
 
-        // 退回未重提的项目不分配评委
         List<Registration> regs = registrationRepository
-                .findByCompetitionIdAndFinalSessionCode(competitionId, sessionCode).stream()
-                .filter(r -> r.getStatus().isEffective())
-                .collect(Collectors.toList());
+                .findByCompetitionIdAndFinalSessionCode(competitionId, sessionCode);
         if (regs.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "专场不存在或无项目");
         }

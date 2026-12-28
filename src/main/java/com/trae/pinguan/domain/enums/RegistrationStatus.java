@@ -6,7 +6,7 @@ public enum RegistrationStatus {
     RETURNED,
     APPROVED;
 
-    /** 有效报名：可参与分组和评审分配（草稿、退回未重提的不算） */
+    /** 有效报名：可参与分组（草稿、退回未重提的不算） */
     public boolean isEffective() {
         return this == SUBMITTED || this == APPROVED;
     }

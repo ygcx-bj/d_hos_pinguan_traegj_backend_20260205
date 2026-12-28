@@ -72,9 +72,6 @@ public class ReviewService {
     public ReviewTask assignTask(ReviewTaskAssignRequest request) {
         Registration registration = registrationRepository.findById(request.getRegistrationId())
                 .orElseThrow(() -> new IllegalArgumentException("报名不存在"));
-        if (!registration.getStatus().isEffective()) {
-            throw new IllegalArgumentException("项目未提交或已退回，不能分配专家");
-        }
         UserAccount reviewer = userAccountRepository.findById(request.getReviewerId())
                 .orElseThrow(() -> new IllegalArgumentException("评审不存在"));
         if (reviewer.getInstitution() != null && registration.getInstitution() != null
@@ -285,9 +282,6 @@ public class ReviewService {
         List<ReviewTask> created = new ArrayList<>();
         int reviewerIndex = 0;
         for (Registration registration : registrations) {
-            if (!registration.getStatus().isEffective()) {
-                continue;
-            }
             if (request.getStage() == ReviewStage.INTERVIEW && registration.getGroupType() != GroupType.ADVANCED) {
                 continue;
             }

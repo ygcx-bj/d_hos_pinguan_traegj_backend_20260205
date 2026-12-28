@@ -21,7 +21,6 @@ import org.springframework.web.bind.annotation.*;
 public class InstitutionController {
     private final InstitutionService institutionService;
     private final com.trae.pinguan.service.ConstInitInstitutionService constInitInstitutionService;
-    private final javax.servlet.http.HttpServletRequest httpRequest;
 
     @GetMapping
     @SecurityRequirement(name = "BearerAuth")
@@ -207,7 +206,6 @@ public class InstitutionController {
     @SecurityRequirement(name = "BearerAuth")
     @Operation(summary = "新增机构", description = "🔒 需要管理员权限")
     public ApiResponse<Institution> create(@Valid @RequestBody InstitutionCreateRequest request) {
-        requireCommitteeOrOps();
         return ApiResponse.ok(institutionService.create(request));
     }
 
@@ -216,7 +214,6 @@ public class InstitutionController {
     @Operation(summary = "更新机构", description = "🔒 需要管理员权限")
     public ApiResponse<Institution> update(@PathVariable Long id,
                                            @Valid @RequestBody InstitutionUpdateRequest request) {
-        requireCommitteeOrOps();
         return ApiResponse.ok(institutionService.update(id, request));
     }
 
@@ -224,7 +221,6 @@ public class InstitutionController {
     @SecurityRequirement(name = "BearerAuth")
     @Operation(summary = "删除机构", description = "🔒 需要管理员权限")
     public ApiResponse<Void> delete(@PathVariable Long id) {
-        requireCommitteeOrOps();
         institutionService.delete(id);
         return ApiResponse.ok(null);
     }
@@ -233,15 +229,6 @@ public class InstitutionController {
     @SecurityRequirement(name = "BearerAuth")
     @Operation(summary = "批量导入机构", description = "🔒 需要管理员权限")
     public ApiResponse<List<Institution>> importInstitutions(@Valid @RequestBody InstitutionImportRequest request) {
-        requireCommitteeOrOps();
         return ApiResponse.ok(institutionService.importInstitutions(request));
-    }
-
-    private void requireCommitteeOrOps() {
-        Object role = httpRequest.getAttribute("role");
-        if (!"OPS".equals(role) && !"COMMITTEE_ADMIN".equals(role) && !"COMMITTEE".equals(role)) {
-            throw new org.springframework.web.server.ResponseStatusException(
-                    org.springframework.http.HttpStatus.FORBIDDEN, "无权限");
-        }
     }
 }
